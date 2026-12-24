@@ -1,5 +1,6 @@
 pyserial>=3.5
 numpy>=1.21
+websocket-client>=1.6
 Pillow>=4.0
 opencv-python>=4.10,<6
 svgelements>=1,<2

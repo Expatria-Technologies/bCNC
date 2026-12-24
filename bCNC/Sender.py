@@ -36,6 +36,10 @@ try:
     import serial
 except ImportError:
     serial = None
+else:
+    # ws:// and wss:// (grblHAL WebSocket stream) by bCNC's URL handlers
+    if "transport" not in serial.protocol_handler_packages:
+        serial.protocol_handler_packages.append("transport")
 
 WIKI = "https://github.com/vlachoudis/bCNC/wiki"
 
@@ -75,6 +79,12 @@ STATECOLOR = {
     NOT_CONNECTED: "OrangeRed",
     NOT_RESPONDING: "OrangeRed",
 }
+
+
+# -----------------------------------------------------------------------------
+def isWebSocket(device):
+    """ws:// or wss:// port: no DTR to toggle, no board to wait for"""
+    return str(device).lower().startswith(("ws://", "wss://"))
 
 
 # =============================================================================
@@ -409,22 +419,25 @@ class Sender:
         sock = getattr(self.serial, "_socket", None)
         if sock is not None:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        # Toggle DTR to reset Arduino
-        try:
-            self.serial.setDTR(0)
-        except OSError:
-            pass
-        time.sleep(1)
+        network = isWebSocket(device)
+        if not network:
+            # Toggle DTR to reset Arduino
+            try:
+                self.serial.setDTR(0)
+            except OSError:
+                pass
+            time.sleep(1)
         CNC.vars["state"] = CONNECTED
         CNC.vars["color"] = STATECOLOR[CNC.vars["state"]]
         # toss any data already received, see
         # http://pyserial.sourceforge.net/pyserial_api.html#serial.Serial.flushInput
         self.serial.flushInput()
-        try:
-            self.serial.setDTR(1)
-        except OSError:
-            pass
-        time.sleep(1)
+        if not network:
+            try:
+                self.serial.setDTR(1)
+            except OSError:
+                pass
+            time.sleep(1)
         self.serial_write("\n\n")
         self.mcontrol.initController()
         self._gcount = 0

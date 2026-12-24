@@ -21,6 +21,7 @@ from tkinter import (
 )
 import CNCRibbon
 import fileformats
+import Network
 import Ribbon
 import tkExtra
 import Utils
@@ -383,6 +384,20 @@ class SerialFrame(CNCRibbon.PageLabelFrame):
         tkExtra.Balloon.set(self.comrefBtn, _("Refresh list of serial ports"))
 
         # ---
+        b = Ribbon.LabelButton(
+            self,
+            image=Utils.icons["globe"],
+            text=_("Network"),
+            compound=TOP,
+            command=self.networkDialog,
+            background=Ribbon._BACKGROUND,
+        )
+        b.grid(row=0, column=col + 1, rowspan=4, padx=0, pady=0, sticky=NSEW)
+        tkExtra.Balloon.set(
+            b, _("Controller on the network: host, WebSocket and FTP ports"))
+        self.addWidget(b)
+
+        # ---
         row = 0
 
         self.connectBtn = Ribbon.LabelButton(
@@ -398,6 +413,15 @@ class SerialFrame(CNCRibbon.PageLabelFrame):
         )
         tkExtra.Balloon.set(self.connectBtn, _("Open/Close serial port"))
         self.grid_columnconfigure(1, weight=1)
+
+    # -----------------------------------------------------------------------
+    def networkDialog(self):
+        cfg = Network.NetworkDialog(self.winfo_toplevel()).show()
+        if cfg is None:
+            return
+        Network.saveConfig(cfg)
+        self.portCombo.set(Network.wsUrl(cfg["nethost"], cfg["wsport"]))
+        self.comportRefresh()
 
     # -----------------------------------------------------------------------
     def ctrlChange(self):
@@ -452,6 +476,8 @@ class SerialFrame(CNCRibbon.PageLabelFrame):
                 "spy://" + x[0] + "?color" + "\t(Debug) " + x[1]
                 for x in self.comportsGet()
             )
+        devices += [""] + [
+            url + "\t(Network)" for url in Network.recentUrls()]
         devices += ["", "socket://localhost:23", "rfc2217://localhost:2217"]
 
         # Clean neighbour duplicates
