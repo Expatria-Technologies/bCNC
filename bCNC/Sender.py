@@ -192,6 +192,7 @@ class Sender:
         self._posUpdate = False  # Update position
         self._noReply = False  # status polled, nothing received (#710)
         self._probeUpdate = False  # Update probe
+        self._atcUpdate = False  # Tool table or current tool changed
         self._gUpdate = False  # Update $G
         self._update = None  # Generic update
         self._cycleStartRun = False  # Request <<Run>> from main thread

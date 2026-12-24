@@ -4,6 +4,7 @@ import time
 
 from ._GenericController import SPLITPAT
 from ._GenericGRBL import _GenericGRBL
+import ATC
 from CNC import CNC
 import Utils
 
@@ -160,6 +161,12 @@ class Controller(_GenericGRBL):
                 elif word[0] == "WCO":
                     for axis, value in zip("xyzabc", word[1:]):
                         CNC.vars["wco" + axis] = float(value)
+                elif word[0] == "T":
+                    # grblHAL: tool in the spindle, after a change
+                    tool = int(word[1])
+                    if tool != CNC.vars.get("tool"):
+                        CNC.vars["tool"] = tool
+                        self.master._atcUpdate = True
                 elif word[0] == "Pn":
                     CNC.vars["pins"] = word[1]
                     if "S" in word[1]:
@@ -213,7 +220,33 @@ class Controller(_GenericGRBL):
             self.master.sio_wait = False
             self.master._gcount += 1
 
+    def parseLine(self, line, cline, sline):
+        ok = super().parseLine(line, cline, sline)
+        # Banner after connecting or a reset: $I lists the plugins, the
+        # tool table of flexihal_atc is listed when one reports it
+        if line.startswith("Grbl"):
+            self.master.sendGCode("$I")
+        return ok
+
     def parseBracketSquare(self, line):
+        # flexihal_atc: $TTLIST replies and the plugins of $I. Before the
+        # split: a tool name may hold ":" or ","
+        if line.startswith("[TOOL"):
+            if ATC.table.parseReply(line):
+                self.master._atcUpdate = True
+                return True
+        elif line.startswith("[VER:"):
+            CNC.vars["plugins"] = []  # $I starts: list them again
+        elif line.startswith("[PLUGIN:"):
+            name = ATC.pluginName(line)
+            plugins = CNC.vars.setdefault("plugins", [])
+            if name and name not in plugins:
+                plugins.append(name)
+                self.master._atcUpdate = True
+                if name == ATC.PLUGIN_TOOLTABLE:
+                    self.master.sendGCode(ATC.cmdList())
+            CNC.vars["PLUGIN"] = [name or ""]
+            return True
         try:
             word = SPLITPAT.split(line[1:-1])
             # [PRB:x,y,z:0] is the stale position of a failed probe
