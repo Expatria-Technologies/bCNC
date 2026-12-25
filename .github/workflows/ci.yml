@@ -52,6 +52,39 @@ jobs:
           python bCNC/lib/rexx.py
           #python -m unittest discover -s unittests -v
 
+  grblhal-atc:
+    name: ATC on the grblHAL simulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the simulator with flexihal_atc
+        uses: actions/checkout@v4
+        with:
+          repository: Expatria-Technologies/Grblhal_Simulator
+          ref: 88e5406b4907ef87ce331caf12dbf0193969fb4b
+          submodules: recursive
+          path: simulator
+
+      - name: Build the simulator
+        run: |
+          cmake -S simulator/flexihal -B simulator/build
+          cmake --build simulator/build --target grblHAL_sim -j4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install package
+        run: pip install -e .
+
+      - name: Run the ATC tests
+        env:
+          GRBLHAL_ATC_SIM: ${{ github.workspace }}/simulator/build
+        run: python -m unittest discover -s unittests/integration -p test_atc_grblhal.py -v
+
   shader-compile:
     name: Shader compile (Mesa/EGL)
     runs-on: ubuntu-latest

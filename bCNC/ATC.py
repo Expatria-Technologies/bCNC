@@ -255,10 +255,13 @@ def cmdReturn():
     return "$TCRETURN"
 
 
+# The "=" without argument: since build 20261204 grblHAL refuses a command that
+# can take an argument sent without one (error:3), unless the plugin flags it.
+# Every build accepts the "=".
 def cmdAdd(tool=None, name=""):
     """Deposit the spindle tool (or tool) into the next free pocket"""
     if tool is None:
-        return "$TCADD"
+        return "$TCADD="
     cmd = f"$TCADD=T{_tool(tool)}"
     if name:
         cmd += f";{_name(name)}"
@@ -267,7 +270,7 @@ def cmdAdd(tool=None, name=""):
 
 def cmdRemove(tool=None):
     """Clear the pocket assignment, no motion"""
-    return "$TCRM" if tool is None else f"$TCRM=T{_tool(tool)}"
+    return "$TCRM=" if tool is None else f"$TCRM=T{_tool(tool)}"
 
 
 def cmdMeasure():
@@ -279,7 +282,7 @@ def cmdRemeasure():
 
 
 def cmdClearOffset(tool=None):
-    return "$TTCLR" if tool is None else f"$TTCLR=T{_tool(tool)}"
+    return "$TTCLR=" if tool is None else f"$TTCLR=T{_tool(tool)}"
 
 
 def cmdRegister(tool, name=""):
@@ -296,16 +299,26 @@ def cmdDelete(tool):
 
 
 def cmdReload():
-    return "$TTLOAD"
+    return "$TTLOAD="
 
 
 def cmdList():
-    return "$TTLIST"
+    return "$TTLIST="
 
 
 # Commands after which the table may have changed: list it again
 M6PAT = re.compile(r"(?<![A-Z\d.])M0*6(?![\d.])|(?<![A-Z\d.])M61(?![\d.])",
                    re.IGNORECASE)
+
+
+# Commands answered with ok before their macro starts (G65 P391, P394): a line
+# received meanwhile breaks the macro, the tool stays in the spindle while the
+# table already has it in the pocket
+MACROPAT = re.compile(r"^\$TC(ADD|RETURN|MEASURE|REMEASURE)\b", re.IGNORECASE)
+
+
+def startsMacro(cmd):
+    return MACROPAT.match(cmd.strip()) is not None
 
 
 def changesTable(cmd):

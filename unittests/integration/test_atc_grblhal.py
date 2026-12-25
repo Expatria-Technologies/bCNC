@@ -1,0 +1,225 @@
+"""End-to-end: the ATC support against the real flexihal_atc plugin, compiled
+into the grblHAL simulator. Skipped unless GRBLHAL_ATC_SIM is its build
+directory:
+
+    git clone --recursive \
+        https://github.com/Expatria-Technologies/grblhal_simulator
+    cmake -S grblhal_simulator/flexihal -B grblhal_simulator/build-flexihal
+    cmake --build grblhal_simulator/build-flexihal --target grblHAL_sim
+    GRBLHAL_ATC_SIM=$PWD/grblhal_simulator/build-flexihal python -m unittest \
+        discover -s unittests/integration -p test_atc_grblhal.py -v
+
+The macros are the test ones of the plugin: no carousel nor toolsetter, a tool
+measures -50."""
+import os
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import test_streaming as ts  # noqa: E402
+
+import ATC  # noqa: E402
+import Settings  # noqa: E402
+from CNC import CNC  # noqa: E402
+
+SIM_DIR = os.environ.get("GRBLHAL_ATC_SIM")
+TABLE = """P1 T1 Z-40.500 D6.000 ;6MM FLAT
+P2 T2 Z-38.250 D3.000 ;3MM BALL
+P0 T3 ;DRILL
+"""
+
+
+@unittest.skipUnless(SIM_DIR, "GRBLHAL_ATC_SIM not set")
+class GrblHalAtcTest(ts.SimulatorTestCase):
+    def simulator(self):
+        # Its own SD card and settings for every test
+        self.card = tempfile.TemporaryDirectory()
+        self.addCleanup(self.card.cleanup)
+        sd = os.path.join(self.card.name, "sd")
+        shutil.copytree(os.path.join(SIM_DIR, "sd"), sd)
+        with open(os.path.join(sd, "tooltable.tbl"), "w") as f:
+            f.write(TABLE)
+        return "exec " + shlex.join([
+            os.path.join(os.path.abspath(SIM_DIR), "grblHAL_sim"),
+            "-n", "-b", os.devnull, "-d", sd,
+            "-e", os.path.join(self.card.name, "EEPROM.DAT")])
+
+    def setUp(self):
+        self.addCleanup(self._resetAtc)
+        self.addCleanup(setattr, CNC, "toolPolicy", CNC.toolPolicy)
+        CNC.toolPolicy = 0  # Send M6 commands
+        self._resetAtc()
+        super().setUp()
+        self.connect()
+        self.assertTrue(self.s.waitFor(lambda: len(ATC.table) == 3, 10),
+                        f"no tool table, rx={self.s.received[-9:]}")
+        # Homing without switches: $H only sets the position
+        for line in ("$22=33", "$44=0", "$45=0", "$46=0", "$H",
+                     "G21 G90 G54"):
+            self.s.sendGCode(line)
+        self.idle()
+        self.s.errors.clear()  # a new EEPROM: error:7
+        self.s.sent.clear()
+
+    def _resetAtc(self):
+        # Leave no plugins behind: they turn off bCNC's manual tool change
+        CNC.vars["plugins"] = []
+        CNC.vars["tool"] = 0
+        ATC.table.clear()
+        ATC.status.reset()
+        Settings.table.clear()
+
+    def idle(self):
+        self.assertTrue(self.s.waitFor(
+            lambda: self.s.queue.empty() and not self.s.sline, 10),
+            self.s.sline)
+        self.s.waitFor(lambda: False, 0.4)  # a status after the last ok
+        self.assertTrue(self.s.waitFor(
+            lambda: CNC.vars["state"] == "Idle", 10), CNC.vars["state"])
+
+    def refresh(self):
+        """What the ATC page does once Idle after a change"""
+        self.idle()
+        ATC.table.clear()
+        self.s.sendGCode(ATC.cmdList())
+        self.assertTrue(self.s.waitFor(lambda: len(ATC.table), 10),
+                        self.s.received[-5:])
+        self.idle()
+
+    def wait_run_end(self):
+        self.assertTrue(self.s.waitFor(lambda: not self.s.running, 30),
+                        "run did not end")
+
+    def wait_tool(self, tool):
+        self.assertTrue(self.s.waitFor(
+            lambda: CNC.vars["tool"] == tool, 10), CNC.vars["tool"])
+
+    def test_plugins_and_table(self):
+        self.assertTrue(ATC.controllerChanges())
+        self.assertEqual(CNC.vars["firmware"], "grblHAL")
+        tool = ATC.table.get(2)
+        self.assertEqual((tool.pocket, tool.z, tool.diameter, tool.name),
+                         (2, -38.25, 3.0, "3MM BALL"))
+
+    def test_carousel_change_in_a_program(self):
+        self.load_program(["G21 G90 G54", "G0 X2", "M6 T2", "G0 X4",
+                           "M6 T1", "G0 X5"])
+        self.s.runProgram()
+        self.wait_run_end()
+        self.assertEqual(self.s.errors, [])
+        self.assertEqual(self.s.toolAcks, 0)  # no manual protocol
+        self.assertEqual(self.motions(), ["G0X2", "G0X4", "G0X5"])
+        self.wait_tool(1)
+        self.idle()
+        self.assertEqual(self.machine_position()[0], 5.0)
+        text = "\n".join(self.s.received)
+        self.assertIn("returning T2.000 to pocket 2.000", text)
+        self.refresh()
+        # Unlike a tool table of LinuxCNC, a tool keeps its pocket
+        self.assertEqual(ATC.table.get(1).pocket, 1)
+        self.assertEqual(ATC.table.get(2).pocket, 2)
+
+    def test_hand_loaded_tool_asks_operator(self):
+        self.load_program(["G21 G90 G54", "M6 T3", "G0 X5"])
+        self.s.runProgram()
+        self.assertTrue(self.s.waitFor(lambda: ATC.status.operator, 10),
+                        self.s.received[-5:])
+        self.assertIn("install tool 3", ATC.status.operator.lower())
+        self.assertTrue(self.s.waitFor(
+            lambda: CNC.vars["state"].startswith("Hold"), 5),
+            CNC.vars["state"])
+        self.assertEqual(self.motions(), [])  # held during the change
+        self.s.pause()  # Pause/Resume button: cycle start, not feed hold
+        self.wait_run_end()
+        self.assertEqual(self.s.errors, [])
+        self.assertEqual(self.motions(), ["G0X5"])
+        self.assertTrue(self.s.waitFor(
+            lambda: not ATC.status.operator, 5), ATC.status.operator)
+        self.wait_tool(3)
+        self.refresh()
+        self.assertEqual(ATC.table.get(3).z, -50.0)  # measured
+
+    def test_register_rename_delete(self):
+        self.s.sendGCode(ATC.cmdRegister(9, "Engraver V"))
+        self.refresh()
+        self.assertEqual(ATC.table.get(9).name, "Engraver V")  # as typed
+        self.s.sendGCode(ATC.cmdDelete(9))
+        self.s.sendGCode(ATC.cmdClearOffset(1))
+        self.s.sendGCode(ATC.cmdReload())
+        self.refresh()
+        self.assertNotIn(9, ATC.table)
+        self.assertEqual(ATC.table.get(1).z, 0.0)
+        self.assertEqual(self.s.errors, [])
+
+    def test_add_and_remove(self):
+        for cmd in (ATC.cmdAdd(), ATC.cmdAdd(3, "Big Drill")):
+            self.s.sendGCode(ATC.cmdSetCurrent(3))
+            self.wait_tool(3)
+            self.s.sendGCode(cmd)
+            # A line at once behind it: it waits, else the plugin's macro
+            # fails and the tool stays in the spindle
+            self.s.sendGCode(ATC.cmdList())
+            self.wait_tool(0)
+            self.refresh()
+            self.assertEqual(ATC.table.get(3).pocket, 3)
+            self.s.sendGCode(ATC.cmdRemove(3))
+            self.refresh()
+            self.assertEqual(ATC.table.get(3).pocket, 0)
+        self.assertEqual(ATC.table.get(3).name, "Big Drill")
+        self.assertEqual(self.s.errors, [])
+
+    def test_measure(self):
+        self.s.sendGCode(ATC.cmdSetCurrent(2))
+        self.wait_tool(2)
+        self.s.sendGCode(ATC.cmdMeasure())  # has an offset: kept
+        self.refresh()
+        self.assertEqual(ATC.table.get(2).z, -38.25)
+        self.s.sendGCode(ATC.cmdRemeasure())
+        self.refresh()
+        self.assertEqual(ATC.table.get(2).z, -50.0)
+        self.assertEqual(self.s.errors, [])
+
+    # $TCRETURN calls the function of $TCADD, which refuses a tool that has a
+    # pocket: every tool of the carousel (flexihal_atc dd64d79)
+    @unittest.expectedFailure
+    def test_return(self):
+        self.s.sendGCode(ATC.cmdLoad(1))
+        self.wait_tool(1)
+        self.s.sendGCode(ATC.cmdReturn())
+        self.idle()
+        self.assertEqual(self.s.errors, [])
+        self.wait_tool(0)
+
+    # tc.macro replaces the tool change of the plugin, the one stopping the
+    # spindle, when the SD card is mounted (flexihal_atc dd64d79)
+    @unittest.expectedFailure
+    def test_spindle_stops_for_the_change(self):
+        self.s.sendGCode("M3 S1000")
+        self.s.sendGCode(ATC.cmdLoad(1))
+        self.wait_tool(1)
+        CNC.vars["G"] = []
+        self.s.mcontrol.viewState()
+        self.assertTrue(self.s.waitFor(lambda: CNC.vars["G"], 5))
+        self.assertIn("M5", CNC.vars["G"])
+
+    def test_settings(self):
+        for cmd in Settings.loadCommands():
+            self.s.sendGCode(cmd)
+        self.idle()
+        t = Settings.table
+        self.assertGreater(len(t), 90)
+        self.assertEqual(t.settings[961].dtype, Settings.BITFIELD)
+        self.assertEqual(t.values[962], "12")
+        self.s.sendGCode(Settings.writeCommand(962, "8"))
+        self.s.sendGCode(Settings.writeCommand(962, "0"))  # refused
+        self.s.sendGCode("$$")
+        self.idle()
+        self.assertEqual(t.values[962], "8")
+        self.assertEqual(len(self.s.errors), 1, self.s.errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

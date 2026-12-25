@@ -59,6 +59,9 @@ class Controller(_GenericGRBL):
     def jogStop(self):
         self.master.serial_write(JOG_CANCEL)
 
+    def blocksReceive(self, line):
+        return super().blocksReceive(line) or ATC.startsMacro(line)
+
     def toolChangeAck(self):
         # grblHAL puts aside the lines after M6 and accepts commands of the
         # user (jog, $TPW...) until the cycle start of the tool change
