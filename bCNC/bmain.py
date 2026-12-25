@@ -253,13 +253,16 @@ class Application(Tk, Sender):
                             "Connection ATC ToolTable ToolSync"),
                            ("atc.page", "DRO ATCTable*"),
                            ("settings.ribbon",
-                            "Connection Settings SettingsFile"),
+                            "Connection Settings SettingsFile "
+                            "ControllerFiles"),
                            ("settings.page", "SettingsEditor*")):
             if not Utils.getStr(Utils.__prg__, key):
                 Utils.setStr(Utils.__prg__, key, value)
-        atc = Utils.getStr(Utils.__prg__, "atc.ribbon")
-        if "ToolSync" not in atc.split():
-            Utils.setStr(Utils.__prg__, "atc.ribbon", atc + " ToolSync")
+        for key, group in (("atc.ribbon", "ToolSync"),
+                           ("settings.ribbon", "ControllerFiles")):
+            value = Utils.getStr(Utils.__prg__, key)
+            if group not in value.split():
+                Utils.setStr(Utils.__prg__, key, f"{value} {group}")
         ribbon = Utils.getStr(Utils.__prg__, "ribbon").split()
         for name, after in (("ATC", "Probe"), ("Settings", "ATC")):
             if ribbon and name not in ribbon:

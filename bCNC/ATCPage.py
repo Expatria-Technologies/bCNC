@@ -28,6 +28,7 @@ import ATC
 import CNCRibbon
 import Network
 import Ribbon
+import Theme
 import tkExtra
 import ToolSync
 import Utils
@@ -196,8 +197,8 @@ class ATCFrame(CNCRibbon.PageFrame):
             self.tree.column(key, width=width, stretch=key == "name",
                              anchor=W if key in ("name", "status", "endmill")
                              else "e")
-        self.tree.tag_configure("current", background=GREEN)
-        self.tree.tag_configure("pocket", background=POCKET)
+        self.tree.tag_configure("current", background=Theme.color(GREEN))
+        self.tree.tag_configure("pocket", background=Theme.color(POCKET))
         self.tree.tag_configure("local", foreground="Gray50")
         sb = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
         hb = ttk.Scrollbar(frame, orient="horizontal",
@@ -525,7 +526,7 @@ class ATCFrame(CNCRibbon.PageFrame):
         bad = {t for t, _m in problems}
         for t, msg in problems:
             self.job.insert(END, f"T{t}: {msg}")
-            self.job.itemconfig(END, background=WARN)
+            self.job.itemconfig(END, background=Theme.color(WARN))
         for t in tools:
             if t not in bad:
                 e = ATC.table.get(t)

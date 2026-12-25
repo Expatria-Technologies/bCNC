@@ -39,9 +39,11 @@ from tkinter import (
 )
 
 import bFileDialog
+import ControllerFiles
 import CNCRibbon
 import Ribbon
 import Settings
+import Theme
 import tkExtra
 import Utils
 from CNC import CNC
@@ -55,6 +57,10 @@ SETTLE = 0.3  # s without replies before the view is drawn again
 
 
 # =============================================================================
+def _row():
+    return Theme.color(ROW)
+
+
 def _frame():
     return CNCRibbon.Page.frames["SettingsEditor"]
 
@@ -101,23 +107,35 @@ class SettingsFileGroup(CNCRibbon.ButtonGroup):
                   "marked as changed, check them, then Write"))
 
 
+class ControllerFilesGroup(CNCRibbon.ButtonGroup):
+    def __init__(self, master, app):
+        CNCRibbon.ButtonGroup.__init__(self, master, N_("ControllerFiles"),
+                                       app)
+        self.label["text"] = _("Controller")
+        self.label["background"] = Ribbon._BACKGROUND_GROUP2
+        _button(self, "load", _("Files"),
+                lambda: ControllerFiles.FilesDialog(app),
+                _("Files of the controller (SD card) over FTP: upload the "
+                  "program, open, run on the controller, delete"))
+
+
 # =============================================================================
 # One setting
 # =============================================================================
 class SettingRow(Frame):
     def __init__(self, master, editor, setting):
-        Frame.__init__(self, master, background=ROW, borderwidth=1,
+        Frame.__init__(self, master, background=_row(), borderwidth=1,
                        relief="groove", padx=6, pady=4)
         self.editor = editor
         self.setting = s = setting
         self._busy = False  # setting the widgets, not the user
         self.columnconfigure(0, weight=1)
 
-        meta = Frame(self, background=ROW)
+        meta = Frame(self, background=_row())
         meta.grid(row=0, column=0, columnspan=2, sticky=NSEW)
         self._bg = [self, meta]
         title = Label(meta, text=s.name, font="TkDefaultFont 10 bold",
-                      background=ROW, anchor=W, justify=LEFT)
+                      background=_row(), anchor=W, justify=LEFT)
         title.pack(side=TOP, fill=X)
         info = f"${s.id}"
         if s.unit:
@@ -130,21 +148,22 @@ class SettingRow(Frame):
                 info += f"  \u00b7  {s.min or '...'} - {s.max or '...'}"
         if s.reboot:
             info += "  \u00b7  " + _("needs a reset")
-        sub = Label(meta, text=info, foreground="DarkBlue", background=ROW,
+        sub = Label(meta, text=info, foreground=Theme.color("DarkBlue"),
+                    background=_row(),
                     anchor=W)
         sub.pack(side=TOP, fill=X)
         self._bg += [title, sub]
         if s.description:
-            d = Label(meta, text=s.description, foreground=DESC,
-                      background=ROW, anchor=W, justify=LEFT,
+            d = Label(meta, text=s.description, foreground=Theme.color(DESC),
+                      background=_row(), anchor=W, justify=LEFT,
                       wraplength=300)
             d.pack(side=TOP, fill=X)
             self._bg.append(d)
-        self.note = Label(meta, text="", foreground="DarkRed",
-                          background=ROW, anchor=W, justify=LEFT)
+        self.note = Label(meta, text="", foreground=Theme.color("DarkRed"),
+                          background=_row(), anchor=W, justify=LEFT)
         self._bg.append(self.note)
 
-        self.control = Frame(self, background=ROW)
+        self.control = Frame(self, background=_row())
         self.control.grid(row=1, column=0, sticky=W, pady=(2, 0))
         self._bg.append(self.control)
         self._build()
@@ -164,7 +183,7 @@ class SettingRow(Frame):
         if s.dtype == Settings.BOOL:
             self.var = IntVar()
             b = Checkbutton(c, text=_("Enabled"), variable=self.var,
-                            background=ROW, command=self._changed)
+                            background=_row(), command=self._changed)
             b.pack(side=TOP, anchor=W)
             self._bg.append(b)
         elif s.dtype in Settings.MASKS:
@@ -175,7 +194,7 @@ class SettingRow(Frame):
                 if label == "N/A" or not label:
                     continue
                 v = IntVar()
-                b = Checkbutton(c, text=label, variable=v, background=ROW,
+                b = Checkbutton(c, text=label, variable=v, background=_row(),
                                 anchor=W, command=self._changed)
                 b.grid(row=n // cols, column=n % cols, sticky=W)
                 self._bg.append(b)
@@ -187,7 +206,7 @@ class SettingRow(Frame):
                 if label == "N/A":
                     continue
                 b = Radiobutton(c, text=label, value=i, variable=self.var,
-                                background=ROW, anchor=W,
+                                background=_row(), anchor=W,
                                 command=self._changed)
                 b.pack(side=TOP, anchor=W)
                 self._bg.append(b)
@@ -277,7 +296,7 @@ class SettingRow(Frame):
         if values and not edited:
             self.set(editor.value(sid))
         refused = sid in editor.refused
-        bg = REFUSED if refused else DIRTY if edited else ROW
+        bg = Theme.color(REFUSED if refused else DIRTY if edited else ROW)
         for w in self._bg:
             try:
                 w.config(background=bg)
@@ -675,7 +694,8 @@ class SettingsPage(CNCRibbon.Page):
     _icon_ = "grbl_settings"
 
     def register(self):
-        self._register((SettingsGroup, SettingsFileGroup), (SettingsFrame,))
+        self._register((SettingsGroup, SettingsFileGroup,
+                        ControllerFilesGroup), (SettingsFrame,))
 
     def activate(self):
         _frame().autoload()
