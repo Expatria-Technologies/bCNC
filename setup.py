@@ -36,6 +36,8 @@ setup(
         "pyserial>=3.5 ; sys_platform != 'win32' or platform_release != 'XP'",
         "pyserial<=3.0.1 ; sys_platform == 'win32' and platform_release == 'XP'",
         "numpy>=1.21",
+        # WebSocket stream of grblHAL (ws:// port, FlexiHAL)
+        "websocket-client>=1.6",
         "svgelements>=1,<2",
         "shxparser>=0.0.2",
         "Pillow>=4.0",

@@ -144,7 +144,7 @@ def loadIcons():
         name, ext = os.path.splitext(os.path.basename(img))
         try:
             icons[name] = PhotoImage(file=img)
-            if getBool("CNC", "doublesizeicon"):
+            if getBool("CNC", "doublesizeicon") or getBool("CNC", "touch"):
                 icons[name] = icons[name].zoom(2, 2)
         except TclError:
             pass
@@ -156,7 +156,7 @@ def loadIcons():
         name, ext = os.path.splitext(os.path.basename(img))
         try:
             images[name] = PhotoImage(file=img)
-            if getBool("CNC", "doublesizeicon"):
+            if getBool("CNC", "doublesizeicon") or getBool("CNC", "touch"):
                 images[name] = images[name].zoom(2, 2)
         except TclError:
             pass

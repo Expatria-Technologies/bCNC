@@ -2,8 +2,10 @@
 
 import time
 
-from ._GenericController import SPLITPAT
+from ._GenericController import SPLITPAT, VARPAT
 from ._GenericGRBL import _GenericGRBL
+import ATC
+import Settings
 from CNC import CNC
 import Utils
 
@@ -43,6 +45,9 @@ class Controller(_GenericGRBL):
         # Until a status report (Bf) tells the size of its buffer
         self.rx_buffer_size = type(self).rx_buffer_size
         super().initController()
+        # $I lists the plugins (flexihal_atc tool table), the banner may
+        # have come before the port opened
+        self.master._askBuild = True
 
     def jog(self, direction):
         # GRBL limits the feed to the max rate of each axis
@@ -160,6 +165,12 @@ class Controller(_GenericGRBL):
                 elif word[0] == "WCO":
                     for axis, value in zip("xyzabc", word[1:]):
                         CNC.vars["wco" + axis] = float(value)
+                elif word[0] == "T":
+                    # grblHAL: tool in the spindle, after a change
+                    tool = int(word[1])
+                    if tool != CNC.vars.get("tool"):
+                        CNC.vars["tool"] = tool
+                        self.master._atcUpdate = True
                 elif word[0] == "Pn":
                     CNC.vars["pins"] = word[1]
                     if "S" in word[1]:
@@ -199,7 +210,18 @@ class Controller(_GenericGRBL):
         # Jogging (or its feed hold) of the user during it reports Jog (Hold),
         # the change ends with any other state (cycle start, reset, alarm)
         main_state = fields[0].split(":")[0]
-        if main_state == "Tool":
+        if ATC.controllerChanges():
+            # flexihal_atc: the controller changes the tool (tc.macro), the
+            # Tool state is no manual change: no 0xA3, nothing held back,
+            # wait for it to go back to Run or Idle
+            self.master._toolChange = False
+            if ATC.status.update(main_state):
+                self.master._atcUpdate = True
+                if main_state == "Tool" and self.master._msg is None:
+                    self.master._msg = _("ATC tool change")
+                elif ATC.status.ownsMessage(self.master._msg):
+                    self.master._msg = None
+        elif main_state == "Tool":
             self.master._toolChange = True
         elif main_state not in ("Jog", "Hold"):
             self.master._toolChange = False
@@ -213,7 +235,57 @@ class Controller(_GenericGRBL):
             self.master.sio_wait = False
             self.master._gcount += 1
 
+    def parseLine(self, line, cline, sline):
+        # Setting descriptions of grblHAL ($EG, $ES, $ESH): hundreds of
+        # lines, kept for the settings editor and not logged
+        if line and Settings.table.parseLine(line):
+            self.master._settingsUpdate = True
+            return True
+        if line[:1] == "$" and Settings.table.parseValue(line):
+            # Also a value holding "ok" (a hostname...): not an ok
+            self.master._settingsUpdate = True
+            self.master.log.put((self.master.MSG_RECEIVE, line))
+            sid, _, value = line[1:].partition("=")
+            pat = VARPAT.match(line)
+            CNC.vars[f"grbl_{sid}"] = (pat.group(2) if pat and pat.group(2)
+                                       else value.strip())
+            return True
+        ok = super().parseLine(line, cline, sline)
+        # Banner after connecting or a reset: $I lists the plugins, the
+        # tool table of flexihal_atc is listed when one reports it
+        if line.startswith("Grbl"):
+            self.master._askBuild = True
+            if line.startswith("GrblHAL"):
+                CNC.vars["firmware"] = "grblHAL"
+        return ok
+
     def parseBracketSquare(self, line):
+        # flexihal_atc: $TTLIST replies and the plugins of $I. Before the
+        # split: a tool name may hold ":" or ","
+        if line.startswith("[TOOL"):
+            if ATC.table.parseReply(line):
+                self.master._atcUpdate = True
+                return True
+        elif line.startswith("[VER:"):
+            CNC.vars["plugins"] = []  # $I starts: list them again
+        elif line.startswith("[AXS:"):
+            axes = Settings.axesOf(line)
+            if axes:
+                CNC.vars["axes"] = axes
+            return True
+        elif line.startswith("[FIRMWARE:"):
+            CNC.vars["firmware"] = line[10:-1]
+            return True
+        elif line.startswith("[PLUGIN:"):
+            name = ATC.pluginName(line)
+            plugins = CNC.vars.setdefault("plugins", [])
+            if name and name not in plugins:
+                plugins.append(name)
+                self.master._atcUpdate = True
+                if name == ATC.PLUGIN_TOOLTABLE:
+                    self.master.sendGCode(ATC.cmdList())
+            CNC.vars["PLUGIN"] = [name or ""]
+            return True
         try:
             word = SPLITPAT.split(line[1:-1])
             # [PRB:x,y,z:0] is the stale position of a failed probe
@@ -261,6 +333,15 @@ class Controller(_GenericGRBL):
                 CNC.vars[word[0]] = word[3] if len(word) > 3 else word[-1]
                 self.master._probeUpdate = True
                 self.master._gUpdate = True
+            elif word[0] == "MSG" and line[5:].lstrip().startswith("ATC:"):
+                # (print, ATC: ...) of the tool change macros: "install
+                # tool 5 and press cycle start" asks for the operator
+                text = line[5:-1].strip()
+                ATC.status.message(text)
+                if ATC.status.operator:
+                    self.master._msg = text
+                self.master._atcUpdate = True
+                CNC.vars[word[0]] = word[1:]
             elif word[0] == "MSG" and self.master._toolChange:
                 # Show what grblHAL says during the tool change, e.g. on a
                 # cycle start before the touch off: "Perform a probe with

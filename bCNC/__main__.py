@@ -209,7 +209,10 @@ def _main():
         serial = None
         print("testing mode, could not import serial")
 
+    import Theme
+    Theme.preload()  # dark theme, touch sizing
     application = bmain.Application(className=Utils.__prg__)
+    Theme.apply(application)
 
     palette = {"background": application.cget("background")}
 

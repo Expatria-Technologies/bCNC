@@ -19,6 +19,8 @@ from queue import (
     Queue,
 )
 
+import ATC
+import Settings
 import controllers
 from controllers._GenericController import InternalLine
 import Pendant
@@ -36,6 +38,10 @@ try:
     import serial
 except ImportError:
     serial = None
+else:
+    # ws:// and wss:// (grblHAL WebSocket stream) by bCNC's URL handlers
+    if "transport" not in serial.protocol_handler_packages:
+        serial.protocol_handler_packages.append("transport")
 
 WIKI = "https://github.com/vlachoudis/bCNC/wiki"
 
@@ -47,6 +53,8 @@ NO_REPLY = 5  # s without anything received to a status poll
 GPAT = re.compile(r"[A-Za-z]\s*[-+]?\d+.*")
 FEEDPAT = re.compile(r"[fF]\s*(\d+\.?\d*|\.\d+)")
 MODEPAT = re.compile(r"([GgMm])0*(\d+(?:\.\d+)?)")  # G01 -> G1
+# Lines sent as typed: setting writes ($300=hostname), names of tools
+KEEPCASE = re.compile(r"\$(\d+|TTREG|TCADD)=", re.IGNORECASE)
 
 CONNECTED = "Connected"
 NOT_CONNECTED = "Not connected"
@@ -75,6 +83,12 @@ STATECOLOR = {
     NOT_CONNECTED: "OrangeRed",
     NOT_RESPONDING: "OrangeRed",
 }
+
+
+# -----------------------------------------------------------------------------
+def isWebSocket(device):
+    """ws:// or wss:// port: no DTR to toggle, no board to wait for"""
+    return str(device).lower().startswith(("ws://", "wss://"))
 
 
 # =============================================================================
@@ -182,6 +196,10 @@ class Sender:
         self._posUpdate = False  # Update position
         self._noReply = False  # status polled, nothing received (#710)
         self._probeUpdate = False  # Update probe
+        self._atcUpdate = False  # Tool table or current tool changed
+        self._atcRefresh = False  # List the tool table once Idle
+        self._askBuild = False  # Send $I (plugins) when the queue is free
+        self._settingsUpdate = False  # Setting descriptions or values came
         self._gUpdate = False  # Update $G
         self._update = None  # Generic update
         self._cycleStartRun = False  # Request <<Run>> from main thread
@@ -394,6 +412,8 @@ class Sender:
     # Open serial port
     # ----------------------------------------------------------------------
     def open(self, device, baudrate):
+        Settings.table.clear()  # maybe another controller: ask it again
+        self._settingsUpdate = True
         self.serial = serial.serial_for_url(
             device.replace("\\", "\\\\"),  # Escape for windows
             baudrate,
@@ -409,22 +429,25 @@ class Sender:
         sock = getattr(self.serial, "_socket", None)
         if sock is not None:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        # Toggle DTR to reset Arduino
-        try:
-            self.serial.setDTR(0)
-        except OSError:
-            pass
-        time.sleep(1)
+        network = isWebSocket(device)
+        if not network:
+            # Toggle DTR to reset Arduino
+            try:
+                self.serial.setDTR(0)
+            except OSError:
+                pass
+            time.sleep(1)
         CNC.vars["state"] = CONNECTED
         CNC.vars["color"] = STATECOLOR[CNC.vars["state"]]
         # toss any data already received, see
         # http://pyserial.sourceforge.net/pyserial_api.html#serial.Serial.flushInput
         self.serial.flushInput()
-        try:
-            self.serial.setDTR(1)
-        except OSError:
-            pass
-        time.sleep(1)
+        if not network:
+            try:
+                self.serial.setDTR(1)
+            except OSError:
+                pass
+            time.sleep(1)
         self.serial_write("\n\n")
         self.mcontrol.initController()
         self._gcount = 0
@@ -473,6 +496,9 @@ class Sender:
                 self.queue.put(cmd)
             else:
                 self.queue.put(cmd + "\n")
+                # M6, $TC..., $TT...: list the tool table once Idle again
+                if ATC.changesTable(cmd):
+                    self._atcRefresh = True
 
     # ----------------------------------------------------------------------
     # Send a line of the controller plugin itself: a status query, M400...
@@ -641,6 +667,7 @@ class Sender:
         self._quit = 0
         self._msg = None
         self._pause = False
+        self._atcRefresh = True  # its tool changes moved the tools
         self.running = False
         self.lastProcessedPath = 0
         CNC.vars["running"] = False
@@ -915,15 +942,24 @@ class Sender:
                         # more to execute, so the main loop ends it (#642)
                         self._runLines = 0
 
+                # $I after connecting or a reset, once the stop of the
+                # banner emptied the queue: the plugins (flexihal_atc)
+                if self._askBuild and not self._stop and not self.running:
+                    self._askBuild = False
+                    self.queue.put("$I\n")
+
                 if tosend is not None and canSend():
                     self._sumcline = sum(cline)
                     # A line of the plugin is sent as it is
                     internal = isinstance(tosend, InternalLine)
                     sync = self.mcontrol.blocksReceive(tosend)
-                    if self.mcontrol.gcode_case > 0 and not internal:
-                        tosend = tosend.upper()
-                    if self.mcontrol.gcode_case < 0 and not internal:
-                        tosend = tosend.lower()
+                    # A text setting (hostname, password) or a tool name
+                    # of flexihal_atc keeps its case
+                    if not internal and not KEEPCASE.match(tosend):
+                        if self.mcontrol.gcode_case > 0:
+                            tosend = tosend.upper()
+                        elif self.mcontrol.gcode_case < 0:
+                            tosend = tosend.lower()
 
                     self.serial_write(tosend)
                     self.trackModes(tosend)

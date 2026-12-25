@@ -678,7 +678,8 @@ class DROFrame(CNCRibbon.PageFrame):
                else self.app._msg or CNC.vars["state"])
         if CNC.vars["pins"] is not None and CNC.vars["pins"] != "":
             msg += " [" + CNC.vars["pins"] + "]"
-        self.state.config(text=msg, background=CNC.vars["color"])
+        self.state.config(text=msg, background=CNC.vars["color"],
+                          foreground="Black")  # also in the dark theme
 
     # ----------------------------------------------------------------------
     def updateCoords(self):

@@ -771,6 +771,8 @@ class Config(_Base):
             ("lasercutter", "bool", 0, _("Laser Cutter")),
             ("laseradaptive", "bool", 0, _("Laser Adaptive Power")),
             ("doublesizeicon", "bool", 0, _("Double Size Icon")),
+            ("darktheme", "bool", 0, _("Dark theme (restart)")),
+            ("touch", "bool", 0, _("Touch screen sizing (restart)")),
             ("enable6axisopt", "bool", 0, _("Enable 6 Axis Displays")),
             ("acceleration_x", "mm", 25.0, _("Acceleration x")),
             ("acceleration_y", "mm", 25.0, _("Acceleration y")),
