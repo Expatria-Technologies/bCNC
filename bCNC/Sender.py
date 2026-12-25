@@ -20,6 +20,7 @@ from queue import (
 )
 
 import ATC
+import Settings
 import controllers
 from controllers._GenericController import InternalLine
 import Pendant
@@ -52,6 +53,8 @@ NO_REPLY = 5  # s without anything received to a status poll
 GPAT = re.compile(r"[A-Za-z]\s*[-+]?\d+.*")
 FEEDPAT = re.compile(r"[fF]\s*(\d+\.?\d*|\.\d+)")
 MODEPAT = re.compile(r"([GgMm])0*(\d+(?:\.\d+)?)")  # G01 -> G1
+# Lines sent as typed: setting writes ($300=hostname), names of tools
+KEEPCASE = re.compile(r"\$(\d+|TTREG|TCADD)=", re.IGNORECASE)
 
 CONNECTED = "Connected"
 NOT_CONNECTED = "Not connected"
@@ -196,6 +199,7 @@ class Sender:
         self._atcUpdate = False  # Tool table or current tool changed
         self._atcRefresh = False  # List the tool table once Idle
         self._askBuild = False  # Send $I (plugins) when the queue is free
+        self._settingsUpdate = False  # Setting descriptions or values came
         self._gUpdate = False  # Update $G
         self._update = None  # Generic update
         self._cycleStartRun = False  # Request <<Run>> from main thread
@@ -408,6 +412,8 @@ class Sender:
     # Open serial port
     # ----------------------------------------------------------------------
     def open(self, device, baudrate):
+        Settings.table.clear()  # maybe another controller: ask it again
+        self._settingsUpdate = True
         self.serial = serial.serial_for_url(
             device.replace("\\", "\\\\"),  # Escape for windows
             baudrate,
@@ -947,10 +953,13 @@ class Sender:
                     # A line of the plugin is sent as it is
                     internal = isinstance(tosend, InternalLine)
                     sync = self.mcontrol.blocksReceive(tosend)
-                    if self.mcontrol.gcode_case > 0 and not internal:
-                        tosend = tosend.upper()
-                    if self.mcontrol.gcode_case < 0 and not internal:
-                        tosend = tosend.lower()
+                    # A text setting (hostname, password) or a tool name
+                    # of flexihal_atc keeps its case
+                    if not internal and not KEEPCASE.match(tosend):
+                        if self.mcontrol.gcode_case > 0:
+                            tosend = tosend.upper()
+                        elif self.mcontrol.gcode_case < 0:
+                            tosend = tosend.lower()
 
                     self.serial_write(tosend)
                     self.trackModes(tosend)

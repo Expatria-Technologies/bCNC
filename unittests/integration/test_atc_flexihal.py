@@ -1,7 +1,8 @@
 """End-to-end: the ATC support against tests/fake-grbl.py emulating the
 flexihal_atc plugin (FAKE_GRBL_ATC=1): plugin detection, tool table listing,
 tool changes done by the controller (no manual tool change protocol), the
-operator prompt of a hand-loaded tool, plugin commands."""
+operator prompt of a hand-loaded tool, plugin commands. And the settings
+that grblHAL describes ($EG, $ES, $ESH, $$) for the settings editor."""
 import os
 import sys
 import unittest
@@ -10,11 +11,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 import test_streaming as ts  # noqa: E402
 
 import ATC  # noqa: E402
+import Settings  # noqa: E402
 from CNC import CNC  # noqa: E402
 
 
 @unittest.skipUnless(hasattr(os, "openpty"), "pty not available")
-class FlexiHalAtcTest(ts.SimulatorTestCase):
+class FlexiHalCase(ts.SimulatorTestCase):
+    """Connected to a fake FlexiHAL, its tool table listed"""
+
     def setUp(self):
         self._env = os.environ.get("FAKE_GRBL_ATC")
         os.environ["FAKE_GRBL_ATC"] = "1"
@@ -52,6 +56,9 @@ class FlexiHalAtcTest(ts.SimulatorTestCase):
         self.assertTrue(self.s.waitFor(lambda: ATC.table.serial > 3, 10))
         self.s.waitFor(lambda: False, 0.3)
 
+
+@unittest.skipUnless(hasattr(os, "openpty"), "pty not available")
+class FlexiHalAtcTest(FlexiHalCase):
     def test_plugins_detected(self):
         self.assertTrue(ATC.controllerChanges())
         self.assertEqual(ATC.table.get(1).pocket, 1)
@@ -94,7 +101,7 @@ class FlexiHalAtcTest(ts.SimulatorTestCase):
         self.s.sendGCode(ATC.cmdRegister(9, "engraver"))
         self.assertTrue(self.s._atcRefresh)
         self.refresh()
-        self.assertEqual(ATC.table.get(9).name, "ENGRAVER")
+        self.assertEqual(ATC.table.get(9).name, "engraver")  # as typed
         self.s.sendGCode(ATC.cmdDelete(9))
         self.refresh()
         self.assertNotIn(9, ATC.table)
@@ -108,6 +115,67 @@ class FlexiHalAtcTest(ts.SimulatorTestCase):
         self.refresh()
         self.assertEqual(ATC.table.get(1).pocket, 1)
         self.assertEqual(self.s.errors, [])
+
+
+@unittest.skipUnless(hasattr(os, "openpty"), "pty not available")
+class GrblHalSettingsTest(FlexiHalCase):
+    def setUp(self):
+        Settings.table.clear()
+        self.addCleanup(Settings.table.clear)
+        super().setUp()
+
+    def idle(self):
+        self.assertTrue(self.s.waitFor(
+            lambda: self.s.queue.empty() and not self.s.sline
+            and CNC.vars["state"] == "Idle", 10))
+
+    def read(self):
+        """What the Read button sends"""
+        for cmd in Settings.loadCommands():
+            self.s.sendGCode(cmd)
+        self.idle()
+
+    def test_read_settings(self):
+        self.read()
+        t = Settings.table
+        self.assertEqual(len(t), 11)
+        self.assertEqual(t.groups[22].parent, 21)
+        s = t.settings[961]
+        self.assertEqual((s.group, s.dtype), (33, Settings.BITFIELD))
+        self.assertIn("\n", s.description)
+        self.assertEqual(t.settings[4].labels(CNC.vars.get("axes")),
+                         ["X axis", "Y axis", "Z axis"])
+        self.assertEqual(t.values[962], "6")
+        self.assertEqual(CNC.vars["firmware"], "grblHAL")
+        self.assertEqual(self.s.errors, [])
+
+    def test_write_and_read_back(self):
+        self.read()
+        # A hostname holding "ok" is a value, not the ok of a line
+        for cmd in (Settings.writeCommand(962, "8"),
+                    Settings.writeCommand(300, "brokenmill"),
+                    Settings.writeCommand(953, "-1x"), "$$"):
+            self.s.sendGCode(cmd)
+        self.idle()
+        self.assertEqual(Settings.table.values[962], "8")
+        self.assertEqual(Settings.table.values[300], "brokenmill")
+        self.assertEqual(Settings.table.values[953], "250")
+        self.assertEqual(len(self.s.errors), 1, self.s.errors)
+        # The stream is still in step: a program runs
+        self.s.errors.clear()
+        self.load_program(["G21 G90 G54", "G0 X10"])
+        self.s.runProgram()
+        self.assertTrue(self.s.waitFor(lambda: not self.s.running,
+                                       ts.RUN_TIMEOUT), "run did not end")
+        self.assertEqual(self.motions(), ["G0X10"])
+
+    def test_out_of_range_refused(self):
+        self.read()
+        self.s.sendGCode(Settings.writeCommand(962, "0"))
+        self.s.sendGCode("$$")
+        self.idle()
+        self.assertEqual(Settings.table.values[962], "6")
+        self.assertEqual(len(self.s.errors), 1, self.s.errors)
 
 
 if __name__ == "__main__":

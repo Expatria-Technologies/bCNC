@@ -82,6 +82,7 @@ from EditorPage import EditorFrame, EditorPage
 from FilePage import FilePage
 from ProbePage import ProbePage
 from ATCPage import ATCPage
+from SettingsPage import SettingsPage
 from Sender import NOT_CONNECTED, NOT_RESPONDING, STATECOLOR, STATECOLORDEF, Sender
 from TerminalPage import TerminalPage
 from ToolsPage import Tools, ToolsPage
@@ -239,23 +240,28 @@ class Application(Tk, Sender):
             FilePage,
             ProbePage,
             ATCPage,
+            SettingsPage,
             TerminalPage,
             ToolsPage,
         ):
             page = cls(self.ribbon, self)
             self.pages[page.name] = page
 
-        # ATC page of the Expatria fork, also for a configuration saved
-        # before it existed
+        # ATC and Settings pages of the Expatria fork, also for a
+        # configuration saved before they existed
         for key, value in (("atc.ribbon", "Connection ATC ToolTable"),
-                           ("atc.page", "DRO ATCTable*")):
+                           ("atc.page", "DRO ATCTable*"),
+                           ("settings.ribbon",
+                            "Connection Settings SettingsFile"),
+                           ("settings.page", "SettingsEditor*")):
             if not Utils.getStr(Utils.__prg__, key):
                 Utils.setStr(Utils.__prg__, key, value)
         ribbon = Utils.getStr(Utils.__prg__, "ribbon").split()
-        if ribbon and "ATC" not in ribbon:
-            ribbon.insert(ribbon.index("Probe") + 1 if "Probe" in ribbon
-                          else len(ribbon), "ATC")
-            Utils.setStr(Utils.__prg__, "ribbon", " ".join(ribbon))
+        for name, after in (("ATC", "Probe"), ("Settings", "ATC")):
+            if ribbon and name not in ribbon:
+                ribbon.insert(ribbon.index(after) + 1 if after in ribbon
+                              else len(ribbon), name)
+                Utils.setStr(Utils.__prg__, "ribbon", " ".join(ribbon))
 
         # then add their properties (in separate loop)
         errors = []
@@ -2616,6 +2622,7 @@ class Application(Tk, Sender):
 
         # Tool table and tool changer (flexihal_atc)
         Page.frames["ATCTable"].poll()
+        Page.frames["SettingsEditor"].poll()
 
         # Update any possible variable?
         if self._update:

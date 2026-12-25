@@ -28,7 +28,8 @@ state. Not a real simulator (see GRBL_SIM in the tests for that):
   small tool table; M6 is done by the controller: state Tool for
   ATC_CHANGE seconds, or for a hand-loaded tool an "ATC: install tool n
   and press cycle start" message and Hold until ~; the status report then
-  tells T:n
+  tells T:n. The settings describe themselves like grblHAL: $EG, $ES,
+  $ESH, $$ and $n= writes checked against the range (error:33)
 """
 import math
 import os
@@ -189,6 +190,9 @@ def execute_line(line):
         state = "Idle"
         return "ok"
     if ATC and line.startswith("$"):
+        response = settings_command(line)
+        if response is not None:
+            return response
         response = atc_command(line)
         if response is not None:
             return response
@@ -316,12 +320,94 @@ def atc_tool_arg(args):
     return int(m.group(1)) if m else None
 
 
+# grblHAL settings: id: [group, name, unit, datatype, format, min, max,
+# reboot, description, value]. Datatypes as $ES numbers them
+SETTING_GROUPS = [(0, 0, "Root"), (1, 0, "General"), (5, 0, "Homing"),
+                  (21, 0, "Networking"), (22, 21, "Ethernet"),
+                  (33, 0, "Tool change")]
+SETTINGS = {
+    0: [1, "Step pulse time", "microseconds", 6, "#0.0", "2.0", "", 0,
+        "Step pulse duration.", "5.0"],
+    4: [1, "Invert stepper enable output(s)", "", 4, "", "", "", 0,
+        "", "0"],
+    10: [1, "Status report options", "", 1,
+         "Position in machine coordinate,Buffer state,Line numbers,"
+         "Feed & speed,Pin state", "", "", 0,
+         "What the status report tells.", "3"],
+    22: [5, "Homing cycle", "", 2,
+         "Enable,Enable single axis commands,Homing on startup required",
+         "", "", 0, "Enables homing cycle.", "1"],
+    32: [1, "Mode of operation", "", 3, "Normal,Laser mode,Lathe mode",
+         "", "", 0, "Laser mode: the spindle stops at G0.", "0"],
+    300: [22, "Hostname", "", 7, "x(64)", "", "64", 1,
+          "Network hostname.", "flexihal"],
+    302: [22, "IP address", "", 9, "", "", "", 1, "", "192.168.5.1"],
+    341: [33, "Tool change mode", "", 3,
+          "Normal,Manual touch off,Manual touch off @ G59.3,"
+          "Automatic touch off @ G59.3,Ignore M6", "", "", 0, "", "0"],
+    953: [33, "ATC Drawbar Delay", "milliseconds", 5, "##0", "", "", 0,
+          "Delay between operating the drawbar and reading the sensors.",
+          "250"],
+    961: [33, "ATC Flags", "", 1, "User Input Enabled, Tool Detect Enabled",
+          "", "", 0, "Aux input for ATC button is enabled.\\n"
+          "Aux input for tool clamp sensor is enabled.", "0"],
+    962: [33, "ATC Number of Pockets", "pockets", 5, "##0", "1", "9999", 0,
+          "", "6"],
+}
+ESH_TYPES = ("bool", "bitfield", "xbitfield", "radiobuttons", "bitfield",
+             "integer", "float", "string", "password", "ipv4")
+
+
+def settings_command(line):
+    """grblHAL setting commands, None if not one"""
+    global tool_change_mode
+    if line == "$EG":
+        for g in SETTING_GROUPS:
+            say("[SETTINGGROUP:%d|%d|%s]" % g)
+        return "ok"
+    if line == "$ES":
+        for n, d in sorted(SETTINGS.items()):
+            say(f"[SETTING:{n}|{d[0]}|{d[1]}|{d[2]}|{d[3]}|{d[4]}|{d[5]}|"
+                f"{d[6]}|{d[7]}|0]")
+        return "ok"
+    if line == "$ESH":
+        say("$-Code\tSetting\tUnits\tDatatype\tData format\t"
+            "Setting Description\tMin\tMax")
+        for n, d in sorted(SETTINGS.items()):
+            fmt = d[4] or ("axes" if d[3] == 4 else "")
+            say("\t".join((str(n), d[1], d[2] or "", ESH_TYPES[d[3]], fmt,
+                           d[8], d[5], d[6], str(d[7]), "0")))
+        return "ok"
+    if line == "$$":
+        for n, d in sorted(SETTINGS.items()):
+            say(f"${n}={d[9]}")
+        return "ok"
+    m = re.match(r"^\$(\d+)=(.*)$", line)
+    if m and int(m.group(1)) in SETTINGS:
+        d = SETTINGS[int(m.group(1))]
+        value = m.group(2).strip()
+        if d[3] not in (7, 8, 9):
+            try:
+                v = float(value)
+            except ValueError:
+                return "error:3"
+            if d[5] and v < float(d[5]) or d[6] and v > float(d[6]):
+                return "error:33"
+        d[9] = value
+        if int(m.group(1)) == 341:
+            tool_change_mode = int(float(value))
+        return "ok"
+    return None
+
+
 def atc_command(line):
     """$ commands of flexihal_atc, None if not one"""
     global tool, atc_last_pocket, report_tool
     cmd, _, args = line[1:].partition("=")
     if cmd == "I":
         say("[VER:1.1F.20250101:]")
+        say("[AXS:3:XYZ]")
+        say("[FIRMWARE:grblHAL]")
         say("[PLUGIN:Tool table v0.04]")
         say("[PLUGIN: FlexiHAL ATC v0.03]")
         return "ok"
@@ -492,6 +578,14 @@ def execute(dt):
         current = None
 
 
+def upper(line):
+    """Like grblHAL: a $ command keeps the case of its value"""
+    if line.startswith("$") and "=" in line:
+        cmd, _, value = line.partition("=")
+        return cmd.upper() + "=" + value
+    return line.upper()
+
+
 def main():
     reset_modes()
     say("Grbl 1.1h ['$' for help]")
@@ -508,7 +602,7 @@ def main():
                 if realtime(c):
                     continue
                 if c in (b"\n", b"\r"):
-                    rx.append(line.decode(errors="replace").strip().upper())
+                    rx.append(upper(line.decode(errors="replace").strip()))
                     line = b""
                 else:
                     line += c

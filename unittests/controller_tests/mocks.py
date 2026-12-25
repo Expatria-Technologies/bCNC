@@ -32,6 +32,7 @@ class MockSender:
         self._probeUpdate = False
         self._atcUpdate = False
         self._askBuild = False
+        self._settingsUpdate = False
         self._gUpdate = False
         self._update = False
         self._gcount = 0

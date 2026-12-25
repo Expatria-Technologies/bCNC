@@ -2,9 +2,10 @@
 
 import time
 
-from ._GenericController import SPLITPAT
+from ._GenericController import SPLITPAT, VARPAT
 from ._GenericGRBL import _GenericGRBL
 import ATC
+import Settings
 from CNC import CNC
 import Utils
 
@@ -235,11 +236,27 @@ class Controller(_GenericGRBL):
             self.master._gcount += 1
 
     def parseLine(self, line, cline, sline):
+        # Setting descriptions of grblHAL ($EG, $ES, $ESH): hundreds of
+        # lines, kept for the settings editor and not logged
+        if line and Settings.table.parseLine(line):
+            self.master._settingsUpdate = True
+            return True
+        if line[:1] == "$" and Settings.table.parseValue(line):
+            # Also a value holding "ok" (a hostname...): not an ok
+            self.master._settingsUpdate = True
+            self.master.log.put((self.master.MSG_RECEIVE, line))
+            sid, _, value = line[1:].partition("=")
+            pat = VARPAT.match(line)
+            CNC.vars[f"grbl_{sid}"] = (pat.group(2) if pat and pat.group(2)
+                                       else value.strip())
+            return True
         ok = super().parseLine(line, cline, sline)
         # Banner after connecting or a reset: $I lists the plugins, the
         # tool table of flexihal_atc is listed when one reports it
         if line.startswith("Grbl"):
             self.master._askBuild = True
+            if line.startswith("GrblHAL"):
+                CNC.vars["firmware"] = "grblHAL"
         return ok
 
     def parseBracketSquare(self, line):
@@ -251,6 +268,14 @@ class Controller(_GenericGRBL):
                 return True
         elif line.startswith("[VER:"):
             CNC.vars["plugins"] = []  # $I starts: list them again
+        elif line.startswith("[AXS:"):
+            axes = Settings.axesOf(line)
+            if axes:
+                CNC.vars["axes"] = axes
+            return True
+        elif line.startswith("[FIRMWARE:"):
+            CNC.vars["firmware"] = line[10:-1]
+            return True
         elif line.startswith("[PLUGIN:"):
             name = ATC.pluginName(line)
             plugins = CNC.vars.setdefault("plugins", [])
