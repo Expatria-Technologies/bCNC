@@ -104,6 +104,18 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertEqual((tool.pocket, tool.z, tool.diameter, tool.name),
                          (2, -38.25, 3.0, "3MM BALL"))
 
+    # The simulated button input reads low, as if pressed, and is not enabled
+    def test_drawbar_stays_closed_at_startup(self):
+        self.s.waitFor(lambda: False, 1.5)
+        self.assertNotIn("Drawbar Open", "\n".join(self.s.received))
+
+    def test_first_change_to_a_tool_not_in_the_table(self):
+        self.s.sendGCode(ATC.cmdLoad(9))
+        self.assertTrue(self.s.waitFor(lambda: ATC.status.operator, 10),
+                        self.s.received[-5:])
+        self.s.pause()
+        self.wait_tool(9)
+
     def test_carousel_change_in_a_program(self):
         self.load_program(["G21 G90 G54", "G0 X2", "M6 T2", "G0 X4",
                            "M6 T1", "G0 X5"])
@@ -121,6 +133,39 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         # Unlike a tool table of LinuxCNC, a tool keeps its pocket
         self.assertEqual(ATC.table.get(1).pocket, 1)
         self.assertEqual(ATC.table.get(2).pocket, 2)
+
+    # The old tool is put away, else the next change would return it again
+    def test_failed_fetch_leaves_t0(self):
+        with open(os.path.join(self.card.name, "sd", "P390.macro"), "w") as f:
+            f.write("G1 X1 F0\nM99\n")
+        for tool in (1, 3):  # from a pocket, by hand
+            self.s.sendGCode(ATC.cmdSetCurrent(tool))
+            self.wait_tool(tool)
+            self.s.sendGCode(ATC.cmdLoad(2))
+            if tool == 3:
+                self.assertTrue(self.s.waitFor(
+                    lambda: ATC.status.operator, 10), self.s.received[-5:])
+                self.s.pause()
+            self.assertTrue(self.s.waitFor(lambda: self.s.errors, 10))
+            self.wait_tool(0)
+            self.idle()
+            self.s.errors.clear()
+            self.s.sendGCode("$G")  # else G-code is refused after an error
+
+    # After a restart the tool is known, but its offset is not active
+    def test_startup_macro_activates_the_offset(self):
+        self.s.sendGCode(ATC.cmdSetCurrent(1))
+        self.wait_tool(1)
+        self.idle()
+        self.assertIn("G49", self.modes())
+        self.s.sendGCode("G65 P200")
+        self.idle()
+        self.assertIn("G43", self.modes())
+        self.s.received.clear()
+        self.s.sendGCode("$#")
+        self.idle()
+        self.assertIn("[TLO:0.000,0.000,-40.500]", self.s.received)
+        self.assertEqual(self.s.errors, [])
 
     def test_hand_loaded_tool_asks_operator(self):
         self.load_program(["G21 G90 G54", "M6 T3", "G0 X5"])
@@ -272,6 +317,8 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertGreater(len(t), 90)
         self.assertEqual(t.settings[961].dtype, Settings.BITFIELD)
         self.assertEqual(t.values[962], "12")
+        # The plugin has the tool number kept over a restart
+        self.assertEqual(t.values[485], "1")
         self.s.sendGCode(Settings.writeCommand(962, "8"))
         self.s.sendGCode(Settings.writeCommand(962, "0"))  # refused
         self.s.sendGCode("$$")
