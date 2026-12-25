@@ -5,6 +5,7 @@ measures the tools and keeps the table. The page lists the table again with
 $TTLIST once the machine is Idle after anything that can change it.
 """
 
+import threading
 from tkinter import (
     BOTH,
     END,
@@ -25,8 +26,10 @@ from tkinter import (
 
 import ATC
 import CNCRibbon
+import Network
 import Ribbon
 import tkExtra
+import ToolSync
 import Utils
 from CNC import CNC
 from Utils import N_
@@ -47,7 +50,7 @@ def _button(group, icon, text, command, tooltip):
         image=Utils.icons[icon],
         text=text,
         compound=TOP,
-        width=56,
+        width=50,
         command=command,
         background=Ribbon._BACKGROUND,
     )
@@ -119,6 +122,35 @@ class ToolTableGroup(CNCRibbon.ButtonGroup):
 
 
 # =============================================================================
+# Sync with the EndMill database of bCNC
+# =============================================================================
+class ToolSyncGroup(CNCRibbon.ButtonGroup):
+    def __init__(self, master, app):
+        CNCRibbon.ButtonGroup.__init__(self, master, N_("ToolSync"), app)
+        self.label["text"] = _("EndMill")
+        self.label["background"] = Ribbon._BACKGROUND_GROUP2
+        for row, (icon, text, command, tip) in enumerate((
+                ("rapid", _("Sync"), lambda: _frame().sync(),
+                 _("Sync the tool table file of the controller (FTP) with "
+                   "the EndMill database: the machine wins on offsets and "
+                   "pockets, new end mills go to it as P0, its tools come "
+                   "to bCNC")),
+                ("add", _("Push new"), lambda: _frame().pushNew(),
+                 _("Register the end mills the controller does not know, "
+                   "with their name ($TTREG), without FTP")),
+                ("load", _("Import"), lambda: _frame().importTools(),
+                 _("Add the tools of the controller missing in the EndMill "
+                   "database")))):
+            b = Ribbon.LabelButton(
+                self.frame, image=Utils.icons[icon], text=text,
+                compound=LEFT, anchor=W, command=command,
+                background=Ribbon._BACKGROUND)
+            b.grid(row=row, column=0, padx=0, pady=0, sticky="nsew")
+            tkExtra.Balloon.set(b, tip)
+            self.addWidget(b)
+
+
+# =============================================================================
 # Table, operator prompt and job check
 # =============================================================================
 class ATCFrame(CNCRibbon.PageFrame):
@@ -137,6 +169,7 @@ class ATCFrame(CNCRibbon.PageFrame):
         self._serial = None
         self._tool = None
         self._plugins = None
+        self._sync = None  # result of the FTP sync thread
 
         # --- header
         self.info = Label(self, anchor=W, justify=LEFT, foreground="DarkBlue")
@@ -165,6 +198,7 @@ class ATCFrame(CNCRibbon.PageFrame):
                              else "e")
         self.tree.tag_configure("current", background=GREEN)
         self.tree.tag_configure("pocket", background=POCKET)
+        self.tree.tag_configure("local", foreground="Gray50")
         sb = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
         hb = ttk.Scrollbar(frame, orient="horizontal",
                            command=self.tree.xview)
@@ -306,6 +340,100 @@ class ATCFrame(CNCRibbon.PageFrame):
         except (AttributeError, KeyError, TypeError):
             return ""
 
+    def _endmills(self):
+        try:
+            return self.app.tools["EndMill"]
+        except (AttributeError, KeyError, TypeError):
+            return None
+
+    def _endmillsChanged(self):
+        db = self._endmills()
+        try:
+            db.save()
+            if self.app.tools.getActive() is db:
+                db.populate()
+        except Exception:
+            pass
+        self._serial = None  # draw the table again
+
+    # ----------------------------------------------------------------------
+    def sync(self):
+        """FTP: merge the file of the machine with the end mills"""
+        if not self._ready() or self._sync is not None:
+            return
+        if not ATC.controllerChanges():
+            messagebox.showwarning(_("ATC"), _(
+                "The controller reports no flexihal_atc tool table"),
+                parent=self.winfo_toplevel())
+            return
+        db = self._endmills()
+        cfg = Network.config()
+        host = Network.hostOf(self.app.serial.port) or cfg["nethost"]
+        if not host:
+            messagebox.showwarning(_("ATC"), _(
+                "No network host: connect over the network (File > Serial "
+                "> Network)"), parent=self.winfo_toplevel())
+            return
+        local = ToolSync.endmills(db) if db else []
+        self.info.config(text=_("Sync with {}...").format(host))
+        self._sync = {}
+
+        def work(result=self._sync):
+            try:
+                result["merged"], result["log"], result["backup"] = \
+                    ToolSync.sync(host, cfg, local)
+            except Exception as e:
+                result["error"] = f"{type(e).__name__}: {e}"
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _syncDone(self, result):
+        if "error" in result:
+            messagebox.showerror(_("Tool table sync"), _(
+                "FTP failed: {}").format(result["error"]),
+                parent=self.winfo_toplevel())
+            return
+        db = self._endmills()
+        imported = ToolSync.importTools(db, result["merged"]) if db else []
+        if imported:
+            self._endmillsChanged()
+            result["log"].append(_("EndMill database: {} added or "
+                                   "completed").format(len(imported)))
+        self.app._atcRefresh = True  # list the live table again
+        messagebox.showinfo(_("Tool table sync"), "\n".join(result["log"]),
+                            parent=self.winfo_toplevel())
+
+    def pushNew(self):
+        """Register the end mills missing on the controller, no FTP"""
+        if not self._ready():
+            return
+        db = self._endmills()
+        new = ToolSync.missing(db, ATC.table) if db else []
+        if not new:
+            messagebox.showinfo(_("ATC"), _(
+                "The controller knows all end mills"),
+                parent=self.winfo_toplevel())
+            return
+        if not messagebox.askokcancel(_("ATC"), _(
+                "Register {} end mill(s) at P0?\n").format(len(new)) +
+                "\n".join(f"T{e.tool} {e.name}" for e in new),
+                parent=self.winfo_toplevel()):
+            return
+        for e in new:
+            self.app.sendGCode(ATC.cmdRegister(e.tool, e.name))
+        self.app._atcRefresh = True
+
+    def importTools(self):
+        db = self._endmills()
+        if db is None:
+            return
+        changed = ToolSync.importTools(db, ATC.table.entries())
+        if changed:
+            self._endmillsChanged()
+        messagebox.showinfo(_("ATC"), _(
+            "EndMill database: {} tool(s) added or completed").format(
+            len(changed)), parent=self.winfo_toplevel())
+
     def endmillLabel(self, tool):
         try:
             endmill = self.app.tools["EndMill"]
@@ -347,6 +475,14 @@ class ATCFrame(CNCRibbon.PageFrame):
                     f"{e.z:.3f}", f"{e.diameter:g}" if e.diameter else "",
                     status, self.endmillLabel(e.tool),
                 ))
+        if ATC.controllerChanges():
+            db = self._endmills()
+            for e in ToolSync.missing(db, ATC.table) if db else ():
+                self.tree.insert(
+                    "", END, iid=str(e.tool), tags=("local",),
+                    values=("", f"T{e.tool}", e.name, "",
+                            f"{e.diameter:g}" if e.diameter else "",
+                            _("only in bCNC"), self.endmillLabel(e.tool)))
         for iid in sel:
             if self.tree.exists(iid):
                 self.tree.selection_set(iid)
@@ -410,6 +546,10 @@ class ATCFrame(CNCRibbon.PageFrame):
         if app._atcUpdate:
             app._atcUpdate = False
             self.refreshView()
+        if self._sync and ("log" in self._sync or "error" in self._sync):
+            result, self._sync = self._sync, None
+            self._syncDone(result)
+            self.refreshView()
 
 
 # =============================================================================
@@ -419,4 +559,5 @@ class ATCPage(CNCRibbon.Page):
     _icon_ = "endmill"
 
     def register(self):
-        self._register((ATCGroup, ToolTableGroup), (ATCFrame,))
+        self._register((ATCGroup, ToolTableGroup, ToolSyncGroup),
+                       (ATCFrame,))

@@ -249,13 +249,17 @@ class Application(Tk, Sender):
 
         # ATC and Settings pages of the Expatria fork, also for a
         # configuration saved before they existed
-        for key, value in (("atc.ribbon", "Connection ATC ToolTable"),
+        for key, value in (("atc.ribbon",
+                            "Connection ATC ToolTable ToolSync"),
                            ("atc.page", "DRO ATCTable*"),
                            ("settings.ribbon",
                             "Connection Settings SettingsFile"),
                            ("settings.page", "SettingsEditor*")):
             if not Utils.getStr(Utils.__prg__, key):
                 Utils.setStr(Utils.__prg__, key, value)
+        atc = Utils.getStr(Utils.__prg__, "atc.ribbon")
+        if "ToolSync" not in atc.split():
+            Utils.setStr(Utils.__prg__, "atc.ribbon", atc + " ToolSync")
         ribbon = Utils.getStr(Utils.__prg__, "ribbon").split()
         for name, after in (("ATC", "Probe"), ("Settings", "ATC")):
             if ribbon and name not in ribbon:
