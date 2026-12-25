@@ -452,7 +452,11 @@ def atc_command(line):
     if cmd == "TCRM" and t in atc_tools:
         atc_tools[t][0] = 0
         return "ok"
-    if cmd in ("TCADD", "TCRETURN"):  # the same function of the plugin
+    if cmd == "TCRETURN" and atc_tools.get(tool, [0])[0]:
+        tool = 0  # to its own pocket
+        report_tool = True
+        return "ok"
+    if cmd in ("TCADD", "TCRETURN"):  # without a pocket: to a free one
         t = tool if t is None else t
         if not t:
             say("[MSG:TCADD: no tool selected and no argument given]")
