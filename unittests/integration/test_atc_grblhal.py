@@ -182,28 +182,87 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertEqual(ATC.table.get(2).z, -50.0)
         self.assertEqual(self.s.errors, [])
 
-    # $TCRETURN calls the function of $TCADD, which refuses a tool that has a
-    # pocket: every tool of the carousel (flexihal_atc dd64d79)
-    @unittest.expectedFailure
     def test_return(self):
+        self.s.sendGCode(ATC.cmdLoad(2))
+        self.wait_tool(2)
+        self.s.sendGCode(ATC.cmdReturn())
+        self.wait_tool(0)
+        self.refresh()
+        self.assertEqual(self.s.errors, [])
+        self.assertIn("returning T2.000 to pocket 2.000",
+                      "\n".join(self.s.received))
+        self.assertEqual(ATC.table.get(2).pocket, 2)
+
+    def test_m6_t0_empties_the_spindle(self):
         self.s.sendGCode(ATC.cmdLoad(1))
         self.wait_tool(1)
-        self.s.sendGCode(ATC.cmdReturn())
+        self.s.sendGCode(ATC.cmdLoad(0))
+        self.wait_tool(0)
         self.idle()
         self.assertEqual(self.s.errors, [])
-        self.wait_tool(0)
+        self.assertIn("returning T1.000 to pocket 1.000",
+                      "\n".join(self.s.received))
 
-    # tc.macro replaces the tool change of the plugin, the one stopping the
-    # spindle, when the SD card is mounted (flexihal_atc dd64d79)
-    @unittest.expectedFailure
-    def test_spindle_stops_for_the_change(self):
-        self.s.sendGCode("M3 S1000")
-        self.s.sendGCode(ATC.cmdLoad(1))
+    def keepout(self):
+        """Last state the ATCi plugin told, as it changes"""
+        text = "\n".join(self.s.received)
+        return text.rpartition("ATCi keepout ")[2][:7]
+
+    def test_keepout_is_back_on(self):
+        self.s.sendGCode(ATC.cmdSetCurrent(1))
         self.wait_tool(1)
+        for cmd in (ATC.cmdRemeasure(), ATC.cmdReturn()):
+            self.s.received.clear()
+            self.s.sendGCode(cmd)
+            self.assertTrue(self.s.waitFor(
+                lambda: "ATCi keepout enabled" in "\n".join(self.s.received),
+                10), self.s.received)
+        # Also when a macro fails half way
+        with open(os.path.join(self.card.name, "sd", "P391.macro"), "w") as f:
+            f.write("G1 X1 F0\nM99\n")
+        self.s.sendGCode(ATC.cmdSetCurrent(1))
+        self.wait_tool(1)
+        for cmd in (ATC.cmdReturn(), ATC.cmdLoad(2)):
+            self.s.received.clear()
+            self.s.sendGCode(cmd)
+            self.assertTrue(self.s.waitFor(lambda: self.s.errors, 10))
+            self.assertTrue(self.s.waitFor(
+                lambda: self.keepout() == "enabled", 5), self.s.received)
+            self.idle()
+            self.s.errors.clear()
+            self.s.sendGCode("$G")  # else G-code is refused after an error
+
+    # As typed by the user, bCNC itself adds a "="
+    def test_commands_without_argument(self):
+        self.s.sendGCode(ATC.cmdSetCurrent(1))
+        self.wait_tool(1)
+        for cmd in ("$TTLOAD", "$TTCLR", "$TCRM", "$TTLIST"):
+            self.s.sendGCode(cmd)
+        self.refresh()
+        self.assertEqual(self.s.errors, [])
+        self.assertEqual(ATC.table.get(1).z, 0.0)
+        self.assertEqual(ATC.table.get(1).pocket, 0)
+
+    def modes(self):
         CNC.vars["G"] = []
         self.s.mcontrol.viewState()
         self.assertTrue(self.s.waitFor(lambda: CNC.vars["G"], 5))
-        self.assertIn("M5", CNC.vars["G"])
+        return CNC.vars["G"]
+
+    # The spindle stays off, the program needs its own M3
+    def test_spindle_and_coolant_after_the_change(self):
+        for line in ("M3 S1000", "M8"):
+            self.s.sendGCode(line)
+        self.s.sendGCode(ATC.cmdLoad(1))
+        self.wait_tool(1)
+        self.idle()
+        modes = self.modes()
+        self.assertIn("M5", modes)
+        self.assertIn("M8", modes)
+        self.s.sendGCode(ATC.cmdLoad(0))  # empty spindle: no coolant
+        self.wait_tool(0)
+        self.idle()
+        self.assertIn("M9", self.modes())
 
     def test_settings(self):
         for cmd in Settings.loadCommands():
