@@ -203,6 +203,35 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertIn("returning T1.000 to pocket 1.000",
                       "\n".join(self.s.received))
 
+    def keepout(self):
+        """Last state the ATCi plugin told, as it changes"""
+        text = "\n".join(self.s.received)
+        return text.rpartition("ATCi keepout ")[2][:7]
+
+    def test_keepout_is_back_on(self):
+        self.s.sendGCode(ATC.cmdSetCurrent(1))
+        self.wait_tool(1)
+        for cmd in (ATC.cmdRemeasure(), ATC.cmdReturn()):
+            self.s.received.clear()
+            self.s.sendGCode(cmd)
+            self.assertTrue(self.s.waitFor(
+                lambda: "ATCi keepout enabled" in "\n".join(self.s.received),
+                10), self.s.received)
+        # Also when a macro fails half way
+        with open(os.path.join(self.card.name, "sd", "P391.macro"), "w") as f:
+            f.write("G1 X1 F0\nM99\n")
+        self.s.sendGCode(ATC.cmdSetCurrent(1))
+        self.wait_tool(1)
+        for cmd in (ATC.cmdReturn(), ATC.cmdLoad(2)):
+            self.s.received.clear()
+            self.s.sendGCode(cmd)
+            self.assertTrue(self.s.waitFor(lambda: self.s.errors, 10))
+            self.assertTrue(self.s.waitFor(
+                lambda: self.keepout() == "enabled", 5), self.s.received)
+            self.idle()
+            self.s.errors.clear()
+            self.s.sendGCode("$G")  # else G-code is refused after an error
+
     # As typed by the user, bCNC itself adds a "="
     def test_commands_without_argument(self):
         self.s.sendGCode(ATC.cmdSetCurrent(1))
