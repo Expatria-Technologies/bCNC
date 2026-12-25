@@ -104,6 +104,18 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertEqual((tool.pocket, tool.z, tool.diameter, tool.name),
                          (2, -38.25, 3.0, "3MM BALL"))
 
+    # The simulated button input reads low, as if pressed, and is not enabled
+    def test_drawbar_stays_closed_at_startup(self):
+        self.s.waitFor(lambda: False, 1.5)
+        self.assertNotIn("Drawbar Open", "\n".join(self.s.received))
+
+    def test_first_change_to_a_tool_not_in_the_table(self):
+        self.s.sendGCode(ATC.cmdLoad(9))
+        self.assertTrue(self.s.waitFor(lambda: ATC.status.operator, 10),
+                        self.s.received[-5:])
+        self.s.pause()
+        self.wait_tool(9)
+
     def test_carousel_change_in_a_program(self):
         self.load_program(["G21 G90 G54", "G0 X2", "M6 T2", "G0 X4",
                            "M6 T1", "G0 X5"])
@@ -272,6 +284,8 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertGreater(len(t), 90)
         self.assertEqual(t.settings[961].dtype, Settings.BITFIELD)
         self.assertEqual(t.values[962], "12")
+        # The plugin has the tool number kept over a restart
+        self.assertEqual(t.values[485], "1")
         self.s.sendGCode(Settings.writeCommand(962, "8"))
         self.s.sendGCode(Settings.writeCommand(962, "0"))  # refused
         self.s.sendGCode("$$")
