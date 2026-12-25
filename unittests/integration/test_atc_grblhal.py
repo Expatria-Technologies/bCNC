@@ -243,14 +243,26 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertEqual(ATC.table.get(1).z, 0.0)
         self.assertEqual(ATC.table.get(1).pocket, 0)
 
-    def test_spindle_stops_for_the_change(self):
-        self.s.sendGCode("M3 S1000")
-        self.s.sendGCode(ATC.cmdLoad(1))
-        self.wait_tool(1)
+    def modes(self):
         CNC.vars["G"] = []
         self.s.mcontrol.viewState()
         self.assertTrue(self.s.waitFor(lambda: CNC.vars["G"], 5))
-        self.assertIn("M5", CNC.vars["G"])
+        return CNC.vars["G"]
+
+    # The spindle stays off, the program needs its own M3
+    def test_spindle_and_coolant_after_the_change(self):
+        for line in ("M3 S1000", "M8"):
+            self.s.sendGCode(line)
+        self.s.sendGCode(ATC.cmdLoad(1))
+        self.wait_tool(1)
+        self.idle()
+        modes = self.modes()
+        self.assertIn("M5", modes)
+        self.assertIn("M8", modes)
+        self.s.sendGCode(ATC.cmdLoad(0))  # empty spindle: no coolant
+        self.wait_tool(0)
+        self.idle()
+        self.assertIn("M9", self.modes())
 
     def test_settings(self):
         for cmd in Settings.loadCommands():

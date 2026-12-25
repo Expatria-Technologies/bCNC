@@ -62,7 +62,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Expatria-Technologies/Grblhal_Simulator
-          ref: a171f92ead7a80dfb253dd7315eecdf603b7cb40
+          ref: 09fc670b4c35515040576fd9e1f7b6aa9d9f88a9
           submodules: recursive
           path: simulator
 
