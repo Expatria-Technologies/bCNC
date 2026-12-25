@@ -107,18 +107,18 @@ class TestCommands(unittest.TestCase):
         self.assertEqual(ATC.cmdLoad(3), "M6 T3")
         self.assertEqual(ATC.cmdSetCurrent(3), "M61 Q3")
         self.assertEqual(ATC.cmdReturn(), "$TCRETURN")
-        self.assertEqual(ATC.cmdAdd(), "$TCADD")
+        self.assertEqual(ATC.cmdAdd(), "$TCADD=")
         self.assertEqual(ATC.cmdAdd(5, "12mm EM"), "$TCADD=T5;12mm EM")
         self.assertEqual(ATC.cmdRemove(5), "$TCRM=T5")
         self.assertEqual(ATC.cmdMeasure(), "$TCMEASURE")
         self.assertEqual(ATC.cmdRemeasure(), "$TCREMEASURE")
-        self.assertEqual(ATC.cmdClearOffset(), "$TTCLR")
+        self.assertEqual(ATC.cmdClearOffset(), "$TTCLR=")
         self.assertEqual(ATC.cmdClearOffset(4), "$TTCLR=T4")
         self.assertEqual(ATC.cmdRegister(7, "6mm ballnose"),
                          "$TTREG=T7,6mm ballnose")
         self.assertEqual(ATC.cmdRegister(7), "$TTREG=T7")
         self.assertEqual(ATC.cmdDelete(7), "$TTDEL=T7")
-        self.assertEqual(ATC.cmdReload(), "$TTLOAD")
+        self.assertEqual(ATC.cmdReload(), "$TTLOAD=")
 
     def test_names_stay_one_argument(self):
         self.assertEqual(ATC.cmdRegister(1, "a,b;c\nd"), "$TTREG=T1,a b c d")
@@ -126,6 +126,13 @@ class TestCommands(unittest.TestCase):
     def test_bad_tool(self):
         with self.assertRaises(ValueError):
             ATC.cmdLoad(-1)
+
+    def test_starts_macro(self):
+        for cmd in ("$TCADD=", "$TCADD=T5;12mm EM", "$TCRETURN\n",
+                    "$TCMEASURE", "$TCREMEASURE"):
+            self.assertTrue(ATC.startsMacro(cmd), cmd)
+        for cmd in ("$TCRM=T5", "$TTLIST=", "M6 T2", "G0 X1"):
+            self.assertFalse(ATC.startsMacro(cmd), cmd)
 
     def test_changes_table(self):
         for cmd in ("$TCADD", "$TTREG=T1", "M6 T2", "T2 M06", "m61 q3",
@@ -171,7 +178,7 @@ class TestGRBL1Parsing(unittest.TestCase):
             self.assertTrue(self.controller.parseBracketSquare(line))
         self.assertEqual(CNC.vars["plugins"],
                          [ATC.PLUGIN_TOOLTABLE, ATC.PLUGIN_ATC])
-        self.assertIn("$TTLIST", self.sender.written)  # table listed
+        self.assertIn("$TTLIST=", self.sender.written)  # table listed
         self.controller.parseBracketSquare("[VER:1.1f.20250101:]")
         self.assertEqual(CNC.vars["plugins"], [])
 

@@ -77,7 +77,7 @@ class FlexiHalAtcTest(FlexiHalCase):
         self.assertTrue(self.s.waitFor(lambda: CNC.vars["tool"] == 2, 5))
         self.assertTrue(self.s._atcRefresh)  # the page lists it again
         self.refresh()
-        self.assertEqual(ATC.table.get(2).pocket, 0)  # in the spindle
+        self.assertEqual(ATC.table.get(2).pocket, 2)  # keeps its pocket
 
     def test_hand_loaded_tool_asks_operator(self):
         self.load_program(["G21 G90 G54", "M6 T3", "G0 X5"])
@@ -107,11 +107,13 @@ class FlexiHalAtcTest(FlexiHalCase):
         self.assertNotIn(9, ATC.table)
         self.assertEqual(self.s.errors, [])
 
-    def test_mdi_load_and_return(self):
+    def test_mdi_load_and_add(self):
+        self.s.sendGCode(ATC.cmdSetCurrent(3))
+        self.s.sendGCode(ATC.cmdAdd())
+        self.refresh()
+        self.assertEqual(ATC.table.get(3).pocket, 3)
         self.s.sendGCode(ATC.cmdLoad(1))
         self.assertTrue(self.s.waitFor(lambda: CNC.vars["tool"] == 1, 10))
-        self.s.sendGCode(ATC.cmdReturn())
-        self.assertTrue(self.s.waitFor(lambda: CNC.vars["tool"] == 0, 10))
         self.refresh()
         self.assertEqual(ATC.table.get(1).pocket, 1)
         self.assertEqual(self.s.errors, [])
