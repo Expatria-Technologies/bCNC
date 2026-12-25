@@ -21,6 +21,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 import test_streaming as ts  # noqa: E402
+import test_atc_flexihal as ta  # noqa: E402
 
 try:
     import websocket  # noqa: F401
@@ -199,6 +200,13 @@ class WsStreamingTest(ts.StreamingTest, OverWebSocket):
         self.bridge.close()
         self.assertTrue(self.s.waitFor(lambda: self.s.serial is None, 15),
                         "port still open after the link died")
+
+
+
+
+@_ws
+class WsFlexiHalAtcTest(ta.FlexiHalAtcTest, OverWebSocket):
+    """The ATC tests over ws://: the banner comes after the connection"""
 
 
 if __name__ == "__main__":

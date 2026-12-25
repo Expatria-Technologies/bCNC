@@ -4,6 +4,7 @@
 import re
 import time
 
+import ATC
 from CNC import CNC, MODAL_MODES, WCS
 
 import Utils
@@ -254,13 +255,17 @@ class _GenericController:
         self.master._msg = None
         self.master._alarm = False
         self.master._pause = False
+        ATC.status.resumed()
 
     # ----------------------------------------------------------------------
     def pause(self, event=None):
         if self.master.serial is None:
             return
-        if self.master._pause or self.master._toolChange:
-            self.master.resume()  # cycle start, also ends a tool change
+        if (self.master._pause or self.master._toolChange
+                or ATC.status.operator):
+            # cycle start, also ends a tool change or the M0 of a tool
+            # change macro waiting for the operator
+            self.master.resume()
         else:
             self.master.feedHold()
 

@@ -81,6 +81,7 @@ from ControlPage import ControlPage
 from EditorPage import EditorFrame, EditorPage
 from FilePage import FilePage
 from ProbePage import ProbePage
+from ATCPage import ATCPage
 from Sender import NOT_CONNECTED, NOT_RESPONDING, STATECOLOR, STATECOLORDEF, Sender
 from TerminalPage import TerminalPage
 from ToolsPage import Tools, ToolsPage
@@ -237,11 +238,24 @@ class Application(Tk, Sender):
             EditorPage,
             FilePage,
             ProbePage,
+            ATCPage,
             TerminalPage,
             ToolsPage,
         ):
             page = cls(self.ribbon, self)
             self.pages[page.name] = page
+
+        # ATC page of the Expatria fork, also for a configuration saved
+        # before it existed
+        for key, value in (("atc.ribbon", "Connection ATC ToolTable"),
+                           ("atc.page", "DRO ATCTable*")):
+            if not Utils.getStr(Utils.__prg__, key):
+                Utils.setStr(Utils.__prg__, key, value)
+        ribbon = Utils.getStr(Utils.__prg__, "ribbon").split()
+        if ribbon and "ATC" not in ribbon:
+            ribbon.insert(ribbon.index("Probe") + 1 if "Probe" in ribbon
+                          else len(ribbon), "ATC")
+            Utils.setStr(Utils.__prg__, "ribbon", " ".join(ribbon))
 
         # then add their properties (in separate loop)
         errors = []
@@ -2599,6 +2613,9 @@ class Application(Tk, Sender):
             Page.frames["ProbeCommon"].updateTlo()
             self.canvas.drawProbe()
             self._probeUpdate = False
+
+        # Tool table and tool changer (flexihal_atc)
+        Page.frames["ATCTable"].poll()
 
         # Update any possible variable?
         if self._update:

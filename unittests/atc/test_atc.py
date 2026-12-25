@@ -179,7 +179,7 @@ class TestGRBL1Parsing(unittest.TestCase):
         self.sender.controller = "mock"  # no controller switch
         self.controller.parseLine("GrblHAL 1.1f ['$' or '$HELP' for help]",
                                   [], [])
-        self.assertIn("$I", self.sender.written)
+        self.assertTrue(self.sender._askBuild)
 
     def test_status_tool(self):
         CNC.vars["tool"] = 0

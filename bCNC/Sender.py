@@ -19,6 +19,7 @@ from queue import (
     Queue,
 )
 
+import ATC
 import controllers
 from controllers._GenericController import InternalLine
 import Pendant
@@ -193,6 +194,8 @@ class Sender:
         self._noReply = False  # status polled, nothing received (#710)
         self._probeUpdate = False  # Update probe
         self._atcUpdate = False  # Tool table or current tool changed
+        self._atcRefresh = False  # List the tool table once Idle
+        self._askBuild = False  # Send $I (plugins) when the queue is free
         self._gUpdate = False  # Update $G
         self._update = None  # Generic update
         self._cycleStartRun = False  # Request <<Run>> from main thread
@@ -487,6 +490,9 @@ class Sender:
                 self.queue.put(cmd)
             else:
                 self.queue.put(cmd + "\n")
+                # M6, $TC..., $TT...: list the tool table once Idle again
+                if ATC.changesTable(cmd):
+                    self._atcRefresh = True
 
     # ----------------------------------------------------------------------
     # Send a line of the controller plugin itself: a status query, M400...
@@ -655,6 +661,7 @@ class Sender:
         self._quit = 0
         self._msg = None
         self._pause = False
+        self._atcRefresh = True  # its tool changes moved the tools
         self.running = False
         self.lastProcessedPath = 0
         CNC.vars["running"] = False
@@ -928,6 +935,12 @@ class Sender:
                         # The run is over (error, alarm, reset): nothing
                         # more to execute, so the main loop ends it (#642)
                         self._runLines = 0
+
+                # $I after connecting or a reset, once the stop of the
+                # banner emptied the queue: the plugins (flexihal_atc)
+                if self._askBuild and not self._stop and not self.running:
+                    self._askBuild = False
+                    self.queue.put("$I\n")
 
                 if tosend is not None and canSend():
                     self._sumcline = sum(cline)

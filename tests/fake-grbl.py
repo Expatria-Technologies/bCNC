@@ -23,6 +23,12 @@ state. Not a real simulator (see GRBL_SIM in the tests for that):
   lines put aside and continues
 - EEPROM writes ($x=, G10) take EEPROM_WRITE seconds, then ok. Like GRBL
   on AVR with the interrupts off, what arrives meanwhile is lost
+- FAKE_GRBL_ATC=1: the flexihal_atc plugin, roughly. $I reports its
+  plugins, $TTLIST/$TTREG/$TTDEL/$TTCLR/$TCADD/$TCRM/$TCRETURN work on a
+  small tool table; M6 is done by the controller: state Tool for
+  ATC_CHANGE seconds, or for a hand-loaded tool an "ATC: install tool n
+  and press cycle start" message and Hold until ~; the status report then
+  tells T:n
 """
 import math
 import os
@@ -58,6 +64,19 @@ tool_change = False  # manual tool change pending (Tool state)
 tool_ack = False  # tool change acknowledged by the sender (0xA3)
 put_aside = deque()  # lines received before the acknowledge
 
+ATC = os.environ.get("FAKE_GRBL_ATC") == "1"
+ATC_CHANGE = 0.5  # s of a tool change from the carousel
+atc_tools = {  # tool: [pocket, z offset, name]
+    1: [1, -40.5, "6MM FLAT"],
+    2: [2, -38.25, "3MM BALL"],
+    3: [0, 0.0, "DRILL"],
+}
+atc_pockets = 6
+atc_until = 0.0  # end of the carousel change in progress
+atc_operator = False  # Hold of the macro, waiting for the operator
+atc_last_pocket = 0  # pocket the spindle tool came from
+report_tool = False  # T: in the next status report
+
 
 def reset_modes():
     modes.update(motion=0, wcs=54, plane=17, units=21, distance=90,
@@ -75,8 +94,13 @@ def fmt(values):
 
 def status():
     wco = offsets[modes["wcs"]]
+    global report_tool
+    extra = ""
+    if report_tool:
+        extra = f"|T:{tool}"
+        report_tool = False
     say(f"<{state}|MPos:{fmt(pos)}|FS:{modes['f']:.0f},{modes['s']:.0f}"
-        f"|WCO:{fmt(wco)}>")
+        f"|WCO:{fmt(wco)}{extra}>")
 
 
 def end_of_planner():
@@ -137,7 +161,7 @@ def execute_line(line):
         m = modes
         say(f"[GC:G{m['motion']} G{m['wcs']} G{m['plane']} G{m['units']} "
             f"G{m['distance']} G{m['feed']} M{m['spindle']} M{m['coolant']} "
-            f"T0 F{m['f']:g} S{m['s']:g}]")
+            f"T{tool} F{m['f']:g} S{m['s']:g}]")
         return "ok"
     if line == "$#":
         for p in range(54, 60):
@@ -164,6 +188,10 @@ def execute_line(line):
         alarm = False
         state = "Idle"
         return "ok"
+    if ATC and line.startswith("$"):
+        response = atc_command(line)
+        if response is not None:
+            return response
     if line.startswith("$341="):
         tool_change_mode = int(float(line[5:]))
         return "ok"
@@ -183,6 +211,9 @@ def execute_line(line):
         elif letter == "M":
             code = int(float(value))
             if code == 6:
+                if ATC:
+                    m6 = True
+                    continue
                 if not tool_change_mode:
                     return "error:20"  # GRBL 1.1: unsupported M command
                 m6 = True
@@ -230,6 +261,10 @@ def execute_line(line):
         modes["s"] = words["S"]
     if "T" in words:
         next_tool = int(words["T"])
+    if m6 and ATC:  # the main loop waits for the moves before
+        if next_tool != tool:
+            atc_start()
+        return "ok"
     if m6:  # the main loop waits for the moves before
         if next_tool != tool:
             tool_change = True
@@ -266,8 +301,126 @@ def execute_line(line):
     return "ok"
 
 
+def atc_list():
+    say("[TOOLTABLE: P=pocket T=tool offsets diameter name]")
+    if not atc_tools:
+        say("[TOOL: table is empty]")
+    for t in sorted(atc_tools):
+        pocket, z, name = atc_tools[t]
+        text = f"[TOOL: P{pocket} T{t} X0.000 Y0.000 Z{z:.3f}"
+        say(text + (f" ;{name}]" if name else "]"))
+
+
+def atc_tool_arg(args):
+    m = re.match(r"T(\d+)", args)
+    return int(m.group(1)) if m else None
+
+
+def atc_command(line):
+    """$ commands of flexihal_atc, None if not one"""
+    global tool, atc_last_pocket, report_tool
+    cmd, _, args = line[1:].partition("=")
+    if cmd == "I":
+        say("[VER:1.1F.20250101:]")
+        say("[PLUGIN:Tool table v0.04]")
+        say("[PLUGIN: FlexiHAL ATC v0.03]")
+        return "ok"
+    if cmd == "TTLIST":
+        atc_list()
+        return "ok"
+    if cmd in ("TTLOAD", "TTINDEX"):
+        return "ok"
+    if not cmd.startswith(("TT", "TC")):
+        return None
+    if state != "Idle":
+        say(f"[MSG:{cmd}: machine must be IDLE]")
+        return "error:8"
+    t = atc_tool_arg(args)
+    if cmd == "TTREG" and t is not None:
+        name = args.partition(",")[2].strip()
+        entry = atc_tools.setdefault(t, [0, 0.0, ""])
+        if name:
+            entry[2] = name
+        return "ok"
+    if cmd == "TTDEL" and t in atc_tools:
+        if atc_tools[t][0]:
+            say("[MSG:TTDEL: tool is in a carousel pocket - use $TCRM first]")
+            return "error:3"
+        del atc_tools[t]
+        return "ok"
+    if cmd == "TTCLR":
+        t = tool if t is None else t
+        if t in atc_tools:
+            atc_tools[t][1] = 0.0
+        return "ok"
+    if cmd == "TCRM" and t in atc_tools:
+        atc_tools[t][0] = 0
+        return "ok"
+    if cmd == "TCADD":
+        t = tool if t is None else t
+        if not t:
+            say("[MSG:TCADD: no tool selected and no argument given]")
+            return "error:3"
+        used = {e[0] for e in atc_tools.values()}
+        free = [p for p in range(1, atc_pockets + 1) if p not in used]
+        entry = atc_tools.setdefault(t, [0, 0.0, ""])
+        entry[0] = free[0]
+        name = args.partition(";")[2].strip()
+        if name:
+            entry[2] = name
+        if t == tool:
+            tool = 0
+            report_tool = True
+        return "ok"
+    if cmd == "TCRETURN" and tool and atc_last_pocket:
+        atc_tools[tool][0] = atc_last_pocket
+        tool = 0
+        report_tool = True
+        return "ok"
+    if cmd in ("TCMEASURE", "TCREMEASURE") and tool in atc_tools:
+        if cmd == "TCREMEASURE" or not atc_tools[tool][1]:
+            atc_tools[tool][1] = -42.0
+        return "ok"
+    return "error:3"
+
+
+def atc_start():
+    """M6 by the controller: tc.macro"""
+    global state, atc_until, atc_operator
+    say(f"[MSG:ATC: tool change T{tool} -> T{next_tool}]")
+    incoming = atc_tools.get(next_tool)
+    if next_tool and (incoming is None or incoming[0] == 0):
+        say(f"[MSG:ATC: install tool {next_tool} and press cycle start]")
+        state = "Hold:0"
+        atc_operator = True
+    else:
+        state = "Tool"
+        atc_until = time.monotonic() + ATC_CHANGE
+
+
+def atc_done():
+    """End of tc.macro: M61 Q<new>, the outgoing tool back to its pocket"""
+    global tool, state, atc_until, atc_operator, atc_last_pocket
+    global report_tool
+    if tool in atc_tools and atc_last_pocket:
+        atc_tools[tool][0] = atc_last_pocket
+    entry = atc_tools.setdefault(next_tool, [0, 0.0, ""]) if next_tool \
+        else None
+    atc_last_pocket = entry[0] if entry else 0
+    if entry is not None:
+        entry[0] = 0
+        if not entry[1]:
+            entry[1] = -42.0  # P394 measured it
+    tool = next_tool
+    report_tool = True
+    atc_until = 0.0
+    atc_operator = False
+    state = "Run" if planner or current else "Idle"
+
+
 def realtime(c):
     global state, alarm, current, critical, tool, tool_change, tool_ack
+    global atc_until, atc_operator
     if c == b"?":
         status()
     elif c == b"!":
@@ -288,6 +441,8 @@ def realtime(c):
             rx.extend(put_aside)
             put_aside.clear()
             state = "Run" if planner or current else "Idle"
+        elif atc_operator and state.startswith("Hold"):
+            atc_done()
         elif state.startswith("Hold"):
             state = "Run" if planner or current else "Idle"
     elif c == b"\x85":  # jog cancel
@@ -305,6 +460,8 @@ def realtime(c):
         rx.clear()
         tool_change = tool_ack = False
         put_aside.clear()
+        atc_until = 0.0
+        atc_operator = False
         reset_modes()
         state = "Alarm" if alarm else "Idle"
         say("")
@@ -360,9 +517,11 @@ def main():
                and len(planner) + (current is not None) < PLANNER):
             if tool_change and not tool_ack:
                 break  # input suspended until the acknowledge
-            if (tool_change_mode and M6PAT.search(rx[0])
+            if ((tool_change_mode or ATC) and M6PAT.search(rx[0])
                     and (planner or current)):
                 break  # M6 waits for the moves to finish
+            if ATC and (atc_until or atc_operator):
+                break  # input waits for the end of tc.macro
             received = rx.popleft()
             response = execute_line(received)
             if EEPROMPAT.search(received):
@@ -374,6 +533,8 @@ def main():
             if response is not None:
                 say(response)
         now = time.monotonic()
+        if atc_until and now >= atc_until:
+            atc_done()
         execute(now - last)
         last = now
 

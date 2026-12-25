@@ -315,8 +315,68 @@ def changesTable(cmd):
     return bool(M6PAT.search(cmd))
 
 
+# =============================================================================
+class Status:
+    """What the controller tells about the tool change in progress"""
+
+    OPERATOR = re.compile(r"cycle\s*start", re.IGNORECASE)
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.state = ""  # main state of the last status report
+        self.changing = False  # Tool state: the controller changes a tool
+        self.last = ""  # last ATC: message of the macros
+        self.operator = ""  # message asking the operator, until resumed
+        self._held = False
+
+    def message(self, text):
+        self.last = text
+        if self.OPERATOR.search(text):
+            self.operator = text
+            self._held = False
+
+    def update(self, state):
+        """Main state of a status report, True if it changed what to show"""
+        changed = False
+        if state == "Hold":
+            self._held = True
+        elif self.operator and self._held:
+            # cycle start after the operator action
+            self.operator = ""
+            self._held = False
+            changed = True
+        changing = state == "Tool"
+        if changing != self.changing:
+            self.changing = changing
+            changed = True
+        if state != self.state:
+            self.state = state
+        return changed
+
+    def resumed(self):
+        self.operator = ""
+        self._held = False
+
+    def ownsMessage(self, msg):
+        """msg is one this status put in the state box"""
+        return msg is not None and (msg == _("ATC tool change")
+                                    or (msg.startswith("ATC:")
+                                        and not self.operator))
+
+
+def controllerChanges(plugins=None):
+    """True when the flexihal_atc plugin does the tool changes"""
+    if plugins is None:
+        from CNC import CNC
+        plugins = CNC.vars.get("plugins") or []
+    return PLUGIN_ATC in plugins or PLUGIN_TOOLTABLE in plugins
+
+
 # The table of the controller, filled by the parser of the controller
 table = ToolTable()
+status = Status()
 
 
 # =============================================================================
