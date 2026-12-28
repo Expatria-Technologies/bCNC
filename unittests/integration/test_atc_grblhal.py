@@ -72,9 +72,9 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         ATC.status.reset()
         Settings.table.clear()
 
-    def idle(self):
+    def idle(self, timeout=10):
         self.assertTrue(self.s.waitFor(
-            lambda: self.s.queue.empty() and not self.s.sline, 10),
+            lambda: self.s.queue.empty() and not self.s.sline, timeout),
             self.s.sline)
         self.s.waitFor(lambda: False, 0.4)  # a status after the last ok
         self.assertTrue(self.s.waitFor(
@@ -349,7 +349,7 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
     def test_settings(self):
         for cmd in Settings.loadCommands():
             self.s.sendGCode(cmd)
-        self.idle()
+        self.idle(30)  # long lists, 8 to 9 s on the CI runner
         t = Settings.table
         self.assertGreater(len(t), 90)
         self.assertEqual(t.settings[961].dtype, Settings.BITFIELD)
