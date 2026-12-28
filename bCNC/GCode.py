@@ -27,6 +27,7 @@ from bmath import (
 from bpath import EPS, Path, Segment
 import bcam
 
+import ATC
 from CNC import CNC, ERROR_HANDLING, SKIP, WAIT, XY, XZ, YZ
 
 IDPAT = re.compile(r".*\bid:\s*(.*?)\)")
@@ -2495,6 +2496,7 @@ class GCode:
             paths.append(path)
 
         autolevel = not self.probe.isEmpty()
+        toolPolicy = ATC.toolPolicy(CNC.toolPolicy)
         self.initPath()
         for line in CNC.compile(self.cnc.startup.splitlines()):
             add(line, None)
@@ -2555,7 +2557,7 @@ class GCode:
                     expand = self.cnc.macroGroupG8X()
                 # Tool change
                 elif self.cnc.m6:
-                    if CNC.toolPolicy == 0:
+                    if toolPolicy == 0:
                         # send to grbl, then wait till the tool change is
                         # done (grblHAL Tool state, #1602): the next lines
                         # can depend on it, like %python reading wz
@@ -2563,7 +2565,7 @@ class GCode:
                     else:
                         # Ignored (policy 1) or the tool change of bCNC,
                         # then the other words of the line (S12000 M3)
-                        if CNC.toolPolicy >= 2:
+                        if toolPolicy >= 2:
                             for x in CNC.compile(self.cnc.toolChange()):
                                 add(x, None)
                         cmds = [c for c in cmds if c[0].upper() != "T"

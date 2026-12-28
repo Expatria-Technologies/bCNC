@@ -51,6 +51,18 @@ class TestToolChangeCompile(unittest.TestCase):
         out = self.compile(["G0 X1", "M6 T2", "G0 X2"])
         self.assertEqual(out, ["G0X1", "G0X2"])
 
+    def test_ignore_policy_sends_m6_with_the_atc(self):
+        self.addCleanup(CNC.vars.pop, "plugins", None)
+        lines = ["G0 X1", "M6 T2", "G0 X2"]
+        CNC.toolPolicy = 1
+        CNC.vars["plugins"] = ["Tool table"]  # M6 is a manual change
+        self.assertEqual(self.compile(lines), ["G0X1", "G0X2"])
+        CNC.vars["plugins"] = ["Tool table", "FlexiHAL ATC"]
+        self.assertEqual(self.compile(lines),
+                         ["G0X1", "M6T2", (WAIT,), "G0X2"])
+        CNC.toolPolicy = 4  # chosen: the tool change of bCNC
+        self.assertNotIn("M6T2", self.compile(lines))
+
     def test_words_after_m6_kept(self):
         # #1393: M6 not the last M of the line was not a tool change (sent,
         # GRBL error:20), the spindle words of the line were dropped

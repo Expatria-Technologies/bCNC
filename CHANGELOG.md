@@ -10,6 +10,8 @@ There are too much commits, so i've created this brief overview of new features 
   - Move, Rotate and Mirror keep the precision of the code (7 decimals), only Round rounds
   - Import has a drop down of the recent files, the same as Open; imported files are added to them
 - Bug fixes:
+  - FlexiHAL ATC: M6 is sent to the tool changer also with the default tool policy "Ignore M6 commands", the program went on with the wrong tool
+  - grblHAL: Stop after a tool change set the tool length offset from before the run again
   - The bounding box of an arc was the one of its whole circle: Center, Scaling and Gerber import were off on shapes with arcs
   - Arcs with a negative R (more than half a circle) were drawn, autoleveled and used by CAM as arcs around their start point
   - A tiny arc could be written, rounded or edited into a full circle, cutting through the part
