@@ -289,6 +289,25 @@ class TestGRBL1(unittest.TestCase):
         for line in self.sender.written:
             self.assertNotIn("G38", str(line))
 
+    # grblHAL keeps the offset over the reset, the one of the last $# can be
+    # of the tool before the run
+    def test_purge_keeps_tlo_of_grblhal(self):
+        self.addCleanup(CNC.vars.pop, "firmware", None)
+        self.controller.parseBracketSquare(
+            "[GC:G0 G55 G17 G21 G90 G94 M5 M9 T0 F0 S0]")
+        CNC.vars["TLO"] = 1.5
+        self.sender.serial = mock.Mock()
+        for name in ("stopProbe", "runEnded"):
+            setattr(self.sender, name, lambda: None)
+        self.sender.unlock = lambda clearAlarm=True: None
+        for firmware, sent in (("grblHAL", False), ("", True)):
+            CNC.vars["firmware"] = firmware
+            self.sender.written.clear()
+            with mock.patch("time.sleep"):
+                self.controller.purgeController()
+            self.assertEqual("G21G43.1Z1.5" in self.sender.written, sent)
+            self.assertIn("G55 G17 G21 G90 G94", self.sender.written)
+
     # grblHAL manual tool change protocol (#1602)
     TOOL = "<Tool|MPos:10.000,0.000,0.000|Bf:100,1023|FS:0,0|A:|T:4>"
     IDLE = "<Idle|MPos:10.000,0.000,0.000|Bf:100,1023|FS:0,0|T:5>"

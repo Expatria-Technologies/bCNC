@@ -278,6 +278,10 @@ class _GenericController:
     # ----------------------------------------------------------------------
     RESTORE_MODES = ("WCS", "plane", "units", "distance", "feedmode")
 
+    # True if the controller keeps the tool length offset over a soft reset
+    def keepsTLO(self):
+        return False
+
     def restoreModes(self):
         return " ".join(
             g for g in CNC.vars["G"]
@@ -299,7 +303,9 @@ class _GenericController:
                and time.time() - t < 10):
             time.sleep(0.1)
         G = self.restoreModes()  # remember $G
-        TLO = CNC.vars["TLO"]
+        # The last $#, from before the run: too old if the run changed the
+        # tool. Not sent to a controller that still has the right one
+        TLO = None if self.keepsTLO() else CNC.vars["TLO"]
         # The reset clears G92: set again the work position it gave
         g92 = any(float(v) for v in CNC.vars.get("G92") or ())
         w = CNC.vars["wx"], CNC.vars["wy"], CNC.vars["wz"]
@@ -310,7 +316,8 @@ class _GenericController:
         if G:
             self.master.sendGCode(G)  # restore $G
         # TLO and position as reported, in mm, not in the units of $G
-        self.master.sendGCode(f"G21G43.1Z{TLO}")  # restore TLO
+        if TLO is not None:
+            self.master.sendGCode(f"G21G43.1Z{TLO}")  # restore TLO
         if g92:
             self.master.sendGCode("G21G92X%gY%gZ%g" % w)
         if G:

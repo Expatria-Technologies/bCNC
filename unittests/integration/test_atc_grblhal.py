@@ -134,6 +134,43 @@ class GrblHalAtcTest(ts.SimulatorTestCase):
         self.assertEqual(ATC.table.get(1).pocket, 1)
         self.assertEqual(ATC.table.get(2).pocket, 2)
 
+    # The policy of bCNC.ini, and of settings saved with it
+    def test_default_policy_sends_m6(self):
+        CNC.toolPolicy = 1
+        self.load_program(["G21 G90 G54", "M6 T2", "G0 X4"])
+        self.s.runProgram()
+        self.wait_run_end()
+        self.assertEqual(self.s.errors, [])
+        self.assertIn("M6T2", self.s.sent)
+        self.wait_tool(2)
+
+    # The offset before the run, of another tool, was set again
+    def test_stop_keeps_the_offset_of_the_new_tool(self):
+        self.s.sendGCode(ATC.cmdLoad(1))
+        self.wait_tool(1)
+        self.idle()
+        self.s.sendGCode("$#")
+        self.idle()
+        self.assertEqual(float(CNC.vars["TLO"]), -40.5)
+        self.load_program(["G21 G90 G54", "M6 T2"]
+                          + [f"G1 X{i % 2 * 50} F600" for i in range(50)])
+        self.s.received.clear()
+        self.s.runProgram()
+        self.assertTrue(self.s.waitFor(
+            lambda: "tool change complete" in "\n".join(self.s.received), 10))
+        self.assertTrue(self.s.waitFor(
+            lambda: CNC.vars["state"] == "Run" and CNC.vars["mx"] > 0, 10))
+        self.s.waitFor(lambda: False, 0.5)
+        z = CNC.vars["wz"]
+        self.s.stopRun()
+        self.idle()
+        self.s.sendGCode("$#")
+        self.idle()
+        self.assertEqual(float(CNC.vars["TLO"]), -38.25)
+        self.assertEqual(CNC.vars["wz"], z)
+        self.assertFalse([x for x in self.s.sent if "G43.1" in x.upper()])
+        self.assertEqual(self.s.errors, [])
+
     # The old tool is put away, else the next change would return it again
     def test_failed_fetch_leaves_t0(self):
         with open(os.path.join(self.card.name, "sd", "P390.macro"), "w") as f:

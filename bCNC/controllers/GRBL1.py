@@ -44,6 +44,9 @@ class Controller(_GenericGRBL):
     def initController(self):
         # Until a status report (Bf) tells the size of its buffer
         self.rx_buffer_size = type(self).rx_buffer_size
+        # Maybe another controller than before, $I tells
+        CNC.vars["firmware"] = ""
+        CNC.vars["plugins"] = []
         super().initController()
         # $I lists the plugins (flexihal_atc tool table), the banner may
         # have come before the port opened
@@ -61,6 +64,10 @@ class Controller(_GenericGRBL):
 
     def blocksReceive(self, line):
         return super().blocksReceive(line) or ATC.startsMacro(line)
+
+    # grblHAL only clears it at power-up. GRBL clears it with every reset
+    def keepsTLO(self):
+        return CNC.vars.get("firmware", "").lower() == "grblhal"
 
     def toolChangeAck(self):
         # grblHAL puts aside the lines after M6 and accepts commands of the

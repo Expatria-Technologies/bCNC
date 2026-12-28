@@ -70,7 +70,7 @@ def probeCode(text):
 
 TOOL_POLICY = [
     _("Send M6 commands"),  # 0
-    _("Ignore M6 commands"),  # 1
+    _("Ignore M6 commands") + " " + _("(except ATC)"),  # 1, ATC.toolPolicy()
     _("Manual Tool Change (WCS)"),  # 2
     _("Manual Tool Change (TLO)"),  # 3
     _("Manual Tool Change (NoProbe)"),  # 4

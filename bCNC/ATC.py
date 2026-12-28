@@ -387,6 +387,18 @@ def controllerChanges(plugins=None):
     return PLUGIN_ATC in plugins or PLUGIN_TOOLTABLE in plugins
 
 
+def toolPolicy(policy):
+    """Tool policy to use for a program. "Ignore M6 commands" is the default
+    and also what older settings hold, but with the tool changer the program
+    would go on with the wrong tool: send M6"""
+    from CNC import CNC
+    plugins = CNC.vars.get("plugins") or []
+    # Both: only then M6 runs tc.macro
+    if policy == 1 and PLUGIN_ATC in plugins and PLUGIN_TOOLTABLE in plugins:
+        return 0
+    return policy
+
+
 # The table of the controller, filled by the parser of the controller
 table = ToolTable()
 status = Status()
